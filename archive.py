@@ -15,6 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 
+from cards import make_video_thumbnail
 from config import (
     ARCHIVE_CHAT_ID,
     BACKUP_DIR,
@@ -25,7 +26,7 @@ from config import (
     OWNER_ID,
 )
 from disk_report import render_disk_report
-from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime
+from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime, effective_type
 from store import Store
 
 log = logging.getLogger(__name__)
@@ -406,7 +407,7 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await update.message.reply_text("✅ Nothing to backfill. Every record already has its details.")
         return
     progress = await update.message.reply_text(f"⏳ Backfilling {len(todo)} record(s). This may take a while.")
-    done = failed = 0
+    done = failed = made = 0
     for rec in todo:
         mid = rec["message_id"]
         try:
@@ -443,10 +444,16 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 changes["file_unique_id"] = photo.file_unique_id
             if changes:
                 store.update_file(mid, **changes)
+            merged = {**rec, **changes}
+            if (media is not None and effective_type(merged) == "video"
+                    and not merged.get("thumb_file_id")):
+                if await make_video_thumbnail(context.bot, merged, media.file_id):
+                    made += 1
             done += 1
         finally:
             try:
                 await context.bot.delete_message(chat_id=OWNER_ID, message_id=copied.message_id)
             except Exception:
                 pass
-    await progress.edit_text(f"Backfill finished: {done} updated, {failed} could not be read.")
+    await progress.edit_text(f"Backfill finished: {done} updated, {failed} could not be read, "
+                             f"{made} video thumbnail(s) created.")

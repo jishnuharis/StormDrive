@@ -25,6 +25,7 @@ from media import (
     render_contact_sheet,
     render_thumbnail,
     thumb_cache_path,
+    video_frame,
 )
 from paths import child_path, normalize_path
 from views import NEXT_SORT, SORTS, esc, favourites_first, file_label, nav_row, undo_rows
@@ -56,11 +57,28 @@ async def _cell_bytes(bot, rec: dict) -> bytes:
     if rec.get("thumb_file_id"):
         source = await fetch_thumbnail_bytes(bot, rec["thumb_file_id"])
     jpeg = render_thumbnail(source, effective_type(rec), rec.get("duration"), size=SHEET_CELL)
+    # Never cache a placeholder, so a failed download is retried next time.
+    if source is not None:
+        _write_cell(path, jpeg)
+    return jpeg
+
+
+def _write_cell(path, jpeg: bytes) -> None:
     try:
         path.write_bytes(jpeg)
     except OSError:
-        log.warning("could not write thumbnail cache for %s", cache_key)
-    return jpeg
+        log.warning("could not write thumbnail cache %s", path.name)
+
+
+async def make_video_thumbnail(bot, rec: dict, file_id: str) -> bool:
+    """Build the cached thumbnail of a video that Telegram sent without one."""
+    frame = await video_frame(bot, file_id, rec.get("file_size"))
+    if frame is None:
+        return False
+    key = f"{rec.get('file_unique_id') or rec['message_id']}-cell"
+    jpeg = render_thumbnail(frame, "video", rec.get("duration"), size=SHEET_CELL)
+    _write_cell(thumb_cache_path(THUMB_DIR, key), jpeg)
+    return True
 
 
 def sheet_page(items: list, page: int) -> tuple[list, int, int]:

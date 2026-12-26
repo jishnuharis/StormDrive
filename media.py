@@ -5,6 +5,9 @@ Pure functions where possible, so they can be tested without Telegram.
 
 from __future__ import annotations
 
+import asyncio
+import tempfile
+import logging
 import hashlib
 import io
 import math
@@ -250,6 +253,8 @@ def format_ago(seconds: int) -> str:
 # Thumbnails
 # ---------------------------------------------------------------------------
 
+log = logging.getLogger(__name__)
+
 THUMB_SIZE = (320, 180)
 
 _PLACEHOLDER_COLORS = {
@@ -464,11 +469,43 @@ async def fetch_thumbnail_bytes(bot, file_id: str, max_bytes: int = 1_000_000) -
     return bytes(data)
 
 
+VIDEO_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # largest file the Bot API lets a bot download
+
+
+async def video_frame(bot, file_id: str, file_size: int | None) -> bytes | None:
+    """Grab one frame of a video with ffmpeg. None if too large or on any failure."""
+    if file_size and file_size > VIDEO_DOWNLOAD_LIMIT:
+        return None
+    try:
+        tg_file = await bot.get_file(file_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "video"
+            await tg_file.download_to_drive(source)
+            # One second in skips black openers; very short clips need the first frame.
+            for seek in ("1", "0"):
+                proc = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-v", "error", "-ss", seek, "-i", str(source),
+                    "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                )
+                try:
+                    frame, _ = await asyncio.wait_for(proc.communicate(), 30)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+                    return None
+                if frame:
+                    return frame
+    except Exception:
+        log.warning("could not make a video thumbnail", exc_info=True)
+    return None
+
+
 __all__ = [
     "EXT_TYPE_MAP", "TYPE_EMOJI", "MIME_TO_TYPE", "THUMB_SIZE",
     "MAGIC_AVAILABLE", "MAGIC_WARNING",
     "classify_by_extension", "effective_type", "file_type_emoji",
     "mime_to_type", "detect_mime",
     "format_bytes", "format_duration", "format_uptime", "format_ago",
-    "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes",
+    "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes", "video_frame",
 ]
