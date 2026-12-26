@@ -14,7 +14,12 @@ Only the owner can use the bot. Anyone else who joins the archive group is remov
 - Multi-select with bulk retrieve, favourite, copy, move, rename pattern, set type and delete.
 - Trash: deleted files stay recoverable for 30 days, then they are removed for good.
 - Duplicate detection: you are asked before a file that is already in the archive is stored again.
-- Share links for single files. Links expire after 7 days and can be revoked.
+- Share links can be revoked at any time.
+- Tags and notes on files, both matched by search.
+- Pinned folders on the main menu, and recent folders when storing, moving or copying.
+- Sort by date, name or size. Undo right after a delete.
+- Duplicate cleaner that keeps one copy and moves the rest to Trash.
+- Share a file or a whole folder for 1 hour, 1 day, 7 days, or one time.
 - Daily automatic backup to the owner's DM, and manual `/backup` and `/restore`.
 - Disk report image with storage use, file-type breakdown, backup health and storage over time.
 
@@ -92,7 +97,7 @@ The database and its backups live in `/data`.
 - **Inbox.** Any file sent outside Store mode is saved to `Root/Inbox`.
 - **Browse.** A folder shows a thumbnail sheet, twelve files per page, with one button per file in the same order. Tap a file to open it, use Previous and Next to step through files, or Get this page to receive them all.
 - **Select.** Tap Select, pick files, then Done for bulk actions.
-- **Share.** Open a file and tap Share link. Anyone with the link can open the bot and receive that one file. The link expires after 7 days. You can revoke it from the same screen.
+- **Share.** Open a file (or Folder options) and tap Share. Pick 1 hour, 1 day, 7 days or one-time. You can revoke the link from the same screen. A folder link includes its subfolders.
 - **Trash.** Deleting a file or folder moves it to Trash. Restore it from Trash, or delete it for good. Items in Trash older than 30 days are removed by the daily job.
 
 ## Data and backups
@@ -106,7 +111,7 @@ The database and its backups live in `/data`.
 ## Security
 
 - Every command and button checks `OWNER_ID`. Anyone else gets "Unauthorized".
-- Share links are the one exception. Anyone who has a valid link can receive that single file. Links expire after 7 days and can be revoked, and the token is 16 random bytes.
+- Share links are the one exception. Anyone with a valid link can receive that file, or every file in the shared folder. Links expire, can be revoked, and use a 16-byte random token.
 - The archive group guard removes anyone other than the owner who joins, and sends an alert to the owner's DM.
 
 ## Limitations

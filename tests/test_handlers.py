@@ -308,8 +308,8 @@ def test_duplicate_is_flagged_before_storing(bot_env):
                           photo=None, chat=SimpleNamespace(id=42), message_id=88,
                           from_user=SimpleNamespace(id=42), reply_text=reply_text)
     run(handlers.store_media(ctx, msg, "Root"))
-    assert replies and "already in the archive" in replies[0]
-    assert st.get("dup") is not None
+    assert any("already in the archive" in c[2] for c in bot.calls if c[0] == "send_message")
+    assert len(handlers.dup_queue.pop(42)["items"]) == 1
     assert not any(c[0] == "copy_message" for c in bot.calls)
 
 

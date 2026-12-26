@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from telegram import InlineKeyboardButton as B
 from telegram import InlineKeyboardMarkup, Update
-from telegram.error import BadRequest
+from telegram.error import BadRequest, RetryAfter
 from telegram.ext import ContextTypes
 
 import views
@@ -29,6 +31,8 @@ log = logging.getLogger(__name__)
 INBOX = "Root/Inbox"
 
 user_state: dict[int, dict] = {}
+dup_queue: dict[int, dict] = {}  # outlives menu resets, so queued files are not lost
+BATCH_GAP = 15  # seconds of quiet before uploads start a new summary
 
 
 def fresh_state() -> dict:
@@ -36,10 +40,11 @@ def fresh_state() -> dict:
         "mode": "browse", "path": "Root", "page": 0, "cpage": 0, "sort": "newest",
         "multi": False, "selected": set(), "card_msgs": [],
         "children": [], "view_ids": [], "src_ids": [], "src_folder": None,
-        "pending": None, "pending_data": None, "dup": None,
+        "pending": None, "pending_data": None,
         "results": [], "rtitle": "", "rextra": None, "rpage": 0,
         "rq": "", "rdays": 0, "rhere": None,
         "ret": "list", "storage": "Root", "schildren": [], "tpage": 0,
+        "undo": None, "recents": [], "tags": [], "batch": None,
     }
 
 
@@ -118,7 +123,7 @@ async def show_storage(ctx, query, chat_id: int, st: dict) -> None:
 
 async def home(ctx, query, chat_id: int) -> None:
     store: Store = ctx.bot_data["store"]
-    await render(ctx, query, chat_id, views.home_text(store), views.main_menu())
+    await render(ctx, query, chat_id, views.home_text(store), views.main_menu(store.pins()))
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +132,9 @@ async def home(ctx, query, chat_id: int) -> None:
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     args = context.args or []
+    if args and args[0].startswith("d_"):
+        await _open_folder_share(update, context, args[0][2:])
+        return
     if args and args[0].startswith("f_"):
         await _open_share(update, context, args[0][2:])
         return
@@ -147,8 +155,41 @@ async def _open_share(update: Update, context, token: str) -> None:
         await context.bot.copy_message(
             chat_id=update.effective_chat.id, from_chat_id=ARCHIVE_CHAT_ID, message_id=rec["message_id"]
         )
+        if rec.get("share_once"):
+            store.revoke_share_token(rec["message_id"])
     except Exception:
         await update.message.reply_text("⚠️ This file is no longer available.")
+
+
+async def _send_files(bot, chat_id: int, ids: list[int]) -> int:
+    """Copy archive messages to a chat, waiting out Telegram's flood limit."""
+    sent = 0
+    for mid in ids:
+        for _ in range(2):
+            try:
+                await bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                sent += 1
+                break
+            except RetryAfter as exc:
+                wait = exc.retry_after
+                await asyncio.sleep(getattr(wait, "total_seconds", lambda: wait)() + 1)
+            except Exception:
+                log.warning("could not send %s", mid)
+                break
+    return sent
+
+
+async def _open_folder_share(update: Update, context, token: str) -> None:
+    store: Store = context.bot_data["store"]
+    share = store.find_folder_share(token)
+    if share is None:
+        await update.message.reply_text("⚠️ This share link is invalid, expired, or has been revoked.")
+        return
+    if share["once"]:
+        store.revoke_folder_share(share["path"])
+    ids = [f["message_id"] for f in store.tree_files(share["path"])]
+    sent = await _send_files(context.bot, update.effective_chat.id, ids)
+    await update.message.reply_text(f"📤 Sent {sent} file(s)." if sent else "📭 No files to send.")
 
 
 async def menu_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -164,8 +205,9 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     st = st_for(update.effective_user.id)
     st["pending"] = None
     st["pending_data"] = None
-    st["dup"] = None
-    await update.message.reply_text("❌ Cancelled.", reply_markup=views.main_menu())
+    dup_queue.pop(update.effective_user.id, None)
+    await update.message.reply_text("❌ Cancelled.",
+                                    reply_markup=views.main_menu(context.bot_data["store"].pins()))
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -184,9 +226,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/joinme: invite link for the archive group\n"
         "/backfill: fill in thumbnails and sizes for files stored by older versions\n"
         "/cancel: cancel the current prompt\n\n"
+        "Tags and notes are on each file. Pin and share folders from Folder options.\n"
         "Send files while in Store mode to save them to the open folder. "
         "Files sent anywhere else go to Inbox.\n"
-        "Tap a file card and choose Share link to create a link valid for 7 days.",
+        "Open a file and tap Share to make a timed or one-time link.",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(views.back_menu_rows()),
     )
@@ -268,6 +311,23 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
 
     if data == "noop":
         return
+    undo = st.get("undo")
+    st["undo"] = None  # Undo is offered only on the screen right after a delete.
+    if data == "undo":
+        if undo:
+            for path in undo["folders"]:
+                store.create_folder(path)
+            for mid in undo["ids"]:
+                store.restore_file(mid)
+            await query.answer("↩️ Restored.")
+        if st.get("ret") == "results":
+            st["results"] = st["results"] + [r for r in map(store.get_file, (undo or {}).get("ids", []))
+                                             if r and r["message_id"] not in
+                                             {x["message_id"] for x in st["results"]}]
+            await show_results(context, query, chat_id, st)
+        else:
+            await show_listing(context, query, chat_id, st)
+        return
     if data == "menu":
         user_state.pop(uid, None)
         await home(context, query, chat_id)
@@ -309,13 +369,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data == "pgget":
         start = st["cpage"] * PAGE_SIZE
-        sent = 0
-        for mid in st["view_ids"][start:start + PAGE_SIZE]:
-            try:
-                await context.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
-                sent += 1
-            except Exception:
-                log.warning("could not send %s", mid)
+        sent = await _send_files(context.bot, chat_id, st["view_ids"][start:start + PAGE_SIZE])
         await query.answer(f"📤 Sent {sent} file(s).")
         return
     if data == "finfo":
@@ -325,6 +379,8 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
                 f"📦 Size: {format_bytes(store.tree_size(path))}")
         rows = [
             [B("✏️ Rename folder", callback_data="rdir"), B("🔀 Move folder", callback_data="mvf")],
+            [B("📌 Unpin" if path in store.pins() else "📌 Pin", callback_data="pinf"),
+             B("🔗 Share folder", callback_data="fsh")],
             [B("🗑 Delete folder and contents", callback_data="dtree")],
             [B("◀ Back", callback_data="sel:back")],
             [B("🏠 Main menu", callback_data="menu")],
@@ -385,6 +441,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data.startswith("del:"):
         mid = int(data[4:])
         if _trash_one(store, mid):
+            st["undo"] = {"ids": [mid], "folders": []}
             await query.answer("🗑 Moved to Trash.")
         if st["mode"] == "browse" and st.get("ret") == "results":
             await show_results(context, query, chat_id, st)
@@ -425,33 +482,135 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         st.update(mode="movefolder", src_folder=normalize_path(st["path"]), path="Root", page=0)
         await show_listing(context, query, chat_id, st)
         return
-    if data == "dtree":
+    if data in ("dtree", "dtreey"):
         path = normalize_path(st["path"])
         if path == "Root":
             await query.answer("⚠️ The top folder cannot be deleted.", show_alert=True)
             return
+        if data == "dtree":
+            await render(context, query, chat_id,
+                         f"🗑 Delete <b>{views.esc(path)}</b> and everything in it?\n"
+                         f"📄 {store.tree_file_count(path)} file(s) will move to Trash.",
+                         views.confirm_markup("dtreey", "sel:back"))
+            return
+        folders = [p for p in store.all_folder_paths() if p == path or p.startswith(path + "/")]
         ids = store.trash_folder_tree(path)
+        st["undo"] = {"ids": ids, "folders": folders}
         st["path"] = parent_path(path)
         st.update(mode="browse", page=0)
         await query.answer(f"🗑 Moved {len(ids)} file(s) to Trash.", show_alert=True)
         await show_listing(context, query, chat_id, st)
         return
 
-    if data.startswith("share:"):
-        mid = int(data[6:])
+    if data.startswith(("share:", "mk:", "unshare:")):
+        parts = data.split(":")
+        mid = int(parts[1])
         rec = store.get_file(mid)
         if rec is None:
             return
-        token = store.get_or_create_share_token(mid, ttl_hours=24 * 7)
+        if parts[0] == "unshare":
+            store.revoke_share_token(mid)
+            await query.answer("🔒 Share link revoked.")
+            await show_panel(context, query, chat_id, mid)
+            return
+        if parts[0] == "mk":
+            store.create_share(mid, int(parts[2]), once=parts[3] == "1")
+            rec = store.get_file(mid)
+        if not store.find_by_share_token(rec.get("share_token")):
+            await render(context, query, chat_id, "🔗 How long should the link work?",
+                         views.expiry_markup(f"mk:{mid}", f"fi:{mid}"))
+            return
         me = await context.bot.get_me()
-        link = f"https://t.me/{me.username}?start=f_{token}"
-        await render(context, query, chat_id, views.share_text(rec, link), views.share_markup(mid))
+        link = f"https://t.me/{me.username}?start=f_{rec['share_token']}"
+        await render(context, query, chat_id,
+                     views.share_text(rec["filename"], link, rec["share_expires_at"], bool(rec.get("share_once"))),
+                     views.share_markup(f"unshare:{mid}", f"fi:{mid}"))
         return
-    if data.startswith("unshare:"):
-        mid = int(data[8:])
-        store.revoke_share_token(mid)
-        await query.answer("🔒 Share link revoked.")
-        await show_panel(context, query, chat_id, mid)
+
+    if data == "fsh" or data.startswith(("fsmk:", "fsrm")):
+        path = normalize_path(st["path"])
+        if path == "Root":
+            return
+        if data == "fsrm":
+            store.revoke_folder_share(path)
+            await query.answer("🔒 Share link revoked.")
+            await show_listing(context, query, chat_id, st)
+            return
+        if data.startswith("fsmk:"):
+            _, hours, once = data.split(":")
+            store.create_folder_share(path, int(hours), once == "1")
+        share = store.get_folder_share(path)
+        if share is None:
+            await render(context, query, chat_id,
+                         f"🔗 Share all {store.tree_file_count(path)} file(s) in {views.esc(path)}, "
+                         "including files added later. How long should the link work?",
+                         views.expiry_markup("fsmk", "finfo"))
+            return
+        me = await context.bot.get_me()
+        link = f"https://t.me/{me.username}?start=d_{share['token']}"
+        await render(context, query, chat_id,
+                     views.share_text(path, link, share["expires_at"], bool(share["once"]),
+                                      "every file in this folder"),
+                     views.share_markup("fsrm", "finfo"))
+        return
+
+    if data == "pinf":
+        path = normalize_path(st["path"])
+        if path != "Root":
+            pinned = store.toggle_pin(path)
+            await query.answer("📌 Pinned to the main menu." if pinned else "📌 Unpinned.")
+            await show_listing(context, query, chat_id, st)
+        return
+    if data.startswith("pin:"):
+        pins, idx = store.pins(), int(data[4:])
+        if idx < len(pins):
+            st.update(mode="browse", path=pins[idx], page=0, cpage=0, multi=False, selected=set(), pending=None)
+            await show_listing(context, query, chat_id, st)
+        return
+    if data.startswith("rf:"):
+        idx = int(data[3:])
+        if idx < len(st["recents"]):
+            st.update(path=st["recents"][idx], page=0)
+            await show_listing(context, query, chat_id, st)
+        return
+    if data.startswith("of:"):
+        rec = store.get_file(int(data[3:]))
+        if rec is None or rec.get("deleted_at"):
+            return
+        path = normalize_path(rec["folder"])
+        files = views.favourites_first(store.list_files(path, sort=st["sort"]), st["sort"])
+        at = [f["message_id"] for f in files].index(rec["message_id"])
+        st.update(mode="browse", path=path, page=0, cpage=at // PAGE_SIZE, multi=False,
+                  selected=set(), pending=None)
+        await show_listing(context, query, chat_id, st)
+        return
+    if data.startswith(("tag:", "note:")):
+        kind, mid = data.split(":")
+        rec = store.get_file(int(mid))
+        if rec is None:
+            return
+        st.update(pending=f"set_{kind}", pending_data=int(mid))
+        ask = ("🔖 Send tags separated by commas, for example college, receipts."
+               if kind == "tag" else "📝 Send a note for this file.")
+        await render(context, query, chat_id, f"{ask}\nSend - to clear.",
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
+        return
+    if data.startswith("tg:"):
+        idx = int(data[3:])
+        if idx < len(st["tags"]):
+            tag = st["tags"][idx]
+            st.update(results=store.files_with_tag(tag), rtitle=f"Tag: #{tag}",
+                      rextra=[[B("◀ Back to tags", callback_data="m:tags")]], rpage=0, ret="results")
+            await show_results(context, query, chat_id, st)
+        return
+    if data == "dclean":
+        extras = [f["message_id"] for g in store.duplicate_groups() for f in g[1:]]
+        for mid in extras:
+            _trash_one(store, mid)
+        st.update(undo={"ids": extras, "folders": []}, ret="results", results=[],
+                  rtitle="Duplicates cleaned", rextra=None, rpage=0)
+        await query.answer(f"🧹 Moved {len(extras)} copy(ies) to Trash.")
+        await show_results(context, query, chat_id, st)
         return
 
     if data.startswith("dup:"):
@@ -464,6 +623,17 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("trd:"):
         mid = int(data[4:])
+        rec = store.get_file(mid)
+        if rec and rec.get("deleted_at"):
+            await render(context, query, chat_id,
+                         f"🗑 Delete <b>{views.esc(rec['filename'])}</b> for good? This cannot be undone.",
+                         views.confirm_markup(f"trdy:{mid}", "tp:0"))
+        return
+    if data.startswith("trdy:"):
+        mid = int(data[5:])
+        rec = store.get_file(mid)
+        if not rec or not rec.get("deleted_at"):
+            return
         store.hard_delete_file(mid)
         try:
             await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
@@ -473,7 +643,12 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         await show_trash(context, query, chat_id, st)
         return
     if data == "trempty":
-        ids = store.purge_trash(0)
+        await render(context, query, chat_id,
+                     f"🗑 Delete all {len(store.list_trash())} file(s) in Trash for good? This cannot be undone.",
+                     views.confirm_markup("trempty_yes", "tp:0"))
+        return
+    if data == "trempty_yes":
+        ids = store.purge_trash(-1)  # everything, including this very second
         for mid in ids:
             try:
                 await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
@@ -562,6 +737,33 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
     elif key == "storage":
         st.update(storage="Root")
         await show_storage(ctx, query, chat_id, st)
+    elif key == "tags":
+        counts = store.tag_counts()
+        st["tags"] = [t for t, _ in counts][:40]
+        rows = [[B(f"🔖 {t} ({n})"[:60], callback_data=f"tg:{i}")] for i, (t, n) in enumerate(counts[:40])]
+        text = "🔖 <b>Tags</b>\n" + ("Choose a tag." if counts else "No tags yet. Open a file and tap Tags.")
+        await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows + views.back_menu_rows()))
+    elif key == "dupes":
+        groups = store.duplicate_groups()
+        extras = sum(len(g) - 1 for g in groups)
+        lines = ["🧹 <b>Duplicates</b>"]
+        if not groups:
+            lines.append("No duplicates found.")
+        for g in groups[:10]:
+            lines.append(f"\n✅ Keep: {views.esc(g[0]['filename'][:60])} ({views.esc(g[0]['folder'][:60])})")
+            lines += [f"🗑 {views.esc(f['filename'][:60])} ({views.esc(f['folder'][:60])})" for f in g[1:4]]
+            if len(g) > 4:
+                lines.append(f"...and {len(g) - 4} more copies")
+        if len(groups) > 10:
+            lines.append(f"\n...and {len(groups) - 10} more groups")
+        rows = []
+        if extras:
+            lines.append("\nCopies you made on purpose are included.")
+            rows.append([B(f"🧹 Trash {extras} extra copy(ies)", callback_data="dclean")])
+        text = "\n".join(lines)
+        if len(text) > 4000:
+            text = f"🧹 <b>Duplicates</b>\n{len(groups)} group(s), {extras} extra copy(ies)."
+        await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows + views.back_menu_rows()))
     elif key == "disk":
         await send_disk_report(query.message, ctx)
 
@@ -636,12 +838,8 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await query.answer("⚠️ Nothing selected.", show_alert=True)
         return
     if key == "get":
-        for mid in ids:
-            try:
-                await ctx.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
-            except Exception:
-                pass
-        await query.answer(f"📤 Sent {len(ids)} file(s).")
+        sent = await _send_files(ctx.bot, chat_id, ids)
+        await query.answer(f"📤 Sent {sent} file(s).")
     elif key == "fav":
         for mid in ids:
             store.update_file(mid, favourite=True)
@@ -652,9 +850,13 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await show_listing(ctx, query, chat_id, st)
         return
     elif key == "del":
-        for mid in ids:
-            _trash_one(store, mid)
+        st["undo"] = {"ids": [mid for mid in ids if _trash_one(store, mid)], "folders": []}
         await query.answer(f"🗑 Moved {len(ids)} file(s) to Trash.")
+    elif key == "tag":
+        st.update(pending="bulk_tag", pending_data=ids)
+        await render(ctx, query, chat_id, "🔖 Send tags to add, separated by commas.",
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data="sel:back")]]))
+        return
     elif key == "ren":
         st.update(pending="bulk_rename", pending_data=ids)
         await render(ctx, query, chat_id,
@@ -674,6 +876,8 @@ async def _act_here(ctx, query, chat_id, st) -> None:
     store: Store = ctx.bot_data["store"]
     dest = normalize_path(st["path"])
     mode = st["mode"]
+    if mode in ("move", "copy"):
+        store.touch_folder(dest)
     if mode == "move":
         moved = store.move_files(st["src_ids"], dest)
         await query.answer(f"🔀 Moved {moved} file(s).")
@@ -710,13 +914,48 @@ async def _act_here(ctx, query, chat_id, st) -> None:
 
 
 async def _duplicate_choice(ctx, query, chat_id, st, key) -> None:
-    pending = st.get("dup")
-    st["dup"] = None
-    if key == "skip" or not pending:
-        await render(ctx, query, chat_id, "⏭ Skipped.", InlineKeyboardMarkup(views.back_menu_rows()))
+    queue = dup_queue.pop(query.from_user.id, None)
+    if not queue or not queue["items"]:
+        await render(ctx, query, chat_id, "⚠️ Nothing is waiting.", InlineKeyboardMarkup(views.back_menu_rows()))
         return
-    await store_media(ctx, pending["msg"], pending["folder"], force=True)
-    await show_listing(ctx, query, chat_id, st)
+    if key == "skip":
+        await render(ctx, query, chat_id, f"⏭ Skipped {len(queue['items'])} file(s).",
+                     InlineKeyboardMarkup(views.back_menu_rows()))
+        return
+    st["batch"] = None
+    for item in queue["items"]:
+        await store_media(ctx, item["msg"], item["folder"], force=True)
+    await render(ctx, query, chat_id, f"✅ Stored {len(queue['items'])} duplicate(s).",
+                 InlineKeyboardMarkup(views.back_menu_rows()))
+
+
+async def _upsert(bot, chat_id: int, message_id: int | None, text: str, kb=None) -> int:
+    """Edit a running status message, or send it if that is not possible."""
+    if message_id is not None:
+        try:
+            await bot.edit_message_text(text=text, chat_id=chat_id, message_id=message_id,
+                                        parse_mode="HTML", reply_markup=kb)
+            return message_id
+        except RetryAfter:
+            return message_id  # the next file's edit carries the newer count
+        except Exception as exc:
+            log.info("status could not be edited: %s", exc)
+    msg = await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
+    return msg.message_id
+
+
+async def _queue_duplicate(ctx, msg, folder: str, existing: dict) -> None:
+    queue = dup_queue.setdefault(msg.from_user.id, {"items": [], "message_id": None})
+    queue["items"].append({"msg": msg, "folder": folder, "name": existing["filename"]})
+    names = "\n".join(f"• {views.esc(i['name'][:60])}" for i in queue["items"][:10])
+    count = len(queue["items"])
+    more = f"\n...and {count - 10} more" if count > 10 else ""
+    queue["message_id"] = await _upsert(
+        ctx.bot, msg.chat.id, queue["message_id"],
+        f"⚠️ {count} file(s) already in the archive:\n{names}{more}\n\nStore another copy?",
+        InlineKeyboardMarkup([[B("📥 Store all", callback_data="dup:keep"),
+                               B("⏭ Skip all", callback_data="dup:skip")]]),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -762,6 +1001,28 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await update.message.reply_text(f"✅ Renamed to {text}.")
         st.update(pending=None, pending_data=None)
         await show_panel(context, None, chat_id, mid)
+        return
+
+    if pending in ("set_tag", "set_note"):
+        mid = st.get("pending_data")
+        value = "" if text == "-" else text
+        if pending == "set_tag":
+            store.set_tags(mid, value.split(","))
+        else:
+            store.update_file(mid, note=value or None)
+        st.update(pending=None, pending_data=None)
+        await show_panel(context, None, chat_id, mid)
+        return
+
+    if pending == "bulk_tag":
+        ids = st.get("pending_data") or []
+        for mid in ids:
+            rec = store.get_file(mid)
+            if rec:
+                store.set_tags(mid, (rec.get("tags") or "").split(",") + text.split(","))
+        st.update(pending=None, pending_data=None, multi=False, selected=set())
+        await update.message.reply_text(f"✅ Tagged {len(ids)} file(s).")
+        await show_listing(context, None, chat_id, st)
         return
 
     if pending == "rename_folder":
@@ -833,7 +1094,7 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     uid = update.effective_user.id
     st = st_for(uid)
-    if st.get("pending") or st.get("dup"):
+    if st.get("pending"):
         await update.message.reply_text("⚠️ Finish the current action first, or send /cancel.")
         return
     if st["mode"] == "store":
@@ -854,16 +1115,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
     if not force and unique:
         dups = store.find_duplicates(unique)
         if dups:
-            d = dups[0]
-            st = st_for(msg.from_user.id)
-            st["dup"] = {"msg": msg, "folder": folder}
-            await msg.reply_text(
-                f"⚠️ This file is already in the archive as {d['filename']} in "
-                f"{views.esc(d['folder'])}. Store another copy?",
-                reply_markup=InlineKeyboardMarkup([[
-                    B("📥 Store anyway", callback_data="dup:keep"), B("⏭ Skip", callback_data="dup:skip"),
-                ]]),
-            )
+            await _queue_duplicate(ctx, msg, folder, dups[0])
             return
     try:
         copied = await ctx.bot.copy_message(
@@ -919,11 +1171,18 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
         "file_unique_id": unique,
     }
     store.add_file(rec)
-    await ctx.bot.send_message(
-        chat_id=msg.chat.id,
-        text=f"📥 Stored {views.esc(filename)} ({file_type}) in {views.esc(folder)}.",
-        parse_mode="HTML",
-    )
+    if folder != INBOX:
+        store.touch_folder(folder)
+    st = st_for(msg.from_user.id)
+    batch = st.get("batch")
+    if not batch or batch["folder"] != folder or time.monotonic() - batch["at"] > BATCH_GAP:
+        batch = {"folder": folder, "count": 0, "message_id": None}
+    batch["count"] += 1
+    batch["at"] = time.monotonic()
+    st["batch"] = batch
+    what = f"{views.esc(filename)} ({file_type})" if batch["count"] == 1 else f"{batch['count']} files"
+    batch["message_id"] = await _upsert(
+        ctx.bot, msg.chat.id, batch["message_id"], f"📥 Stored {what} in {views.esc(folder)}.")
 
 
 async def _detect_document_type(ctx, file_id: str) -> str | None:

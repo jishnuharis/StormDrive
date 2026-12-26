@@ -27,7 +27,7 @@ from media import (
     thumb_cache_path,
 )
 from paths import child_path, normalize_path
-from views import NEXT_SORT, SORTS, esc, file_label, nav_row
+from views import NEXT_SORT, SORTS, esc, favourites_first, file_label, nav_row, undo_rows
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
               page: int, total_pages: int, st: dict) -> InlineKeyboardMarkup:
     multi = bool(st.get("multi"))
     selected = st.get("selected", set())
-    rows: list[list[B]] = []
+    rows: list[list[B]] = undo_rows(st)
 
     folder_buttons = []
     for idx, name in enumerate(folders):
@@ -142,7 +142,7 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
     path = normalize_path(st["path"])
     folders = store.list_subfolders(path)
     files = store.list_files(path, sort=st["sort"])
-    files = [f for f in files if f.get("favourite")] + [f for f in files if not f.get("favourite")]
+    files = favourites_first(files, st["sort"])
     st["children"] = folders
     st["view_ids"] = [f["message_id"] for f in files]
 

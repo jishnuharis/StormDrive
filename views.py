@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from telegram import InlineKeyboardButton as B
 from telegram import InlineKeyboardMarkup
 
 from config import IST, PAGE_SIZE, TRASH_DAYS
 from media import effective_type, file_type_emoji, format_bytes, format_duration
-from paths import format_breadcrumb, normalize_path
+from paths import format_breadcrumb, normalize_path, now_ist_iso
 
-SORTS = {"newest": "🕐 Newest", "oldest": "🕑 Oldest", "alpha": "🔤 A→Z"}
-NEXT_SORT = {"newest": "oldest", "oldest": "alpha", "alpha": "newest"}
+SORTS = {"newest": "🕐 Newest", "oldest": "🕑 Oldest", "alpha": "🔤 A→Z", "size": "📦 Largest"}
+NEXT_SORT = {"newest": "oldest", "oldest": "alpha", "alpha": "size", "size": "newest"}
 
 
 def esc(text) -> str:
@@ -28,6 +28,21 @@ def paginate(items: list, page: int) -> tuple[list, int, int]:
     page = max(0, min(page, total_pages - 1))
     chunk = items[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
     return chunk, page, total_pages
+
+
+def favourites_first(files: list[dict], sort: str) -> list[dict]:
+    """Favourites lead, except when sorting by size, where the order is the point."""
+    if sort == "size":
+        return files
+    return sorted(files, key=lambda f: not f.get("favourite"))
+
+
+def undo_rows(st: dict) -> list[list[B]]:
+    undo = st.get("undo")
+    if not undo:
+        return []
+    what = f"{len(undo['ids'])} file(s)" if undo["ids"] else "folder"
+    return [[B(f"↩️ Undo delete ({what})", callback_data="undo")]]
 
 
 def nav_row(page: int, total_pages: int, prefix: str = "pg") -> list[B]:
@@ -54,14 +69,18 @@ def file_label(rec: dict, multi: bool = False, selected: bool = False, number: i
     return f"{mark}{num}{fav}{icon} {rec['filename']}"[:60]
 
 
-def main_menu(owner_disk: bool = True) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
+def main_menu(pins: list[str] | None = None) -> InlineKeyboardMarkup:
+    pinned = [B(f"📌 {p.rsplit('/', 1)[-1]}"[:30], callback_data=f"pin:{i}")
+              for i, p in enumerate((pins or [])[:6])]
+    pin_rows = [pinned[i:i + 2] for i in range(0, len(pinned), 2)]
+    return InlineKeyboardMarkup(pin_rows + [
         [B("📂 Browse", callback_data="m:browse"), B("📥 Store", callback_data="m:store")],
         [B("📋 Recent", callback_data="m:recent"), B("⭐ Favourites", callback_data="m:favs")],
         [B("🔍 Search", callback_data="m:search"), B("🗂 By type", callback_data="m:bytype")],
         [B("✏️ Rename", callback_data="m:rename"), B("🗑 Delete", callback_data="m:delete")],
         [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
         [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
+        [B("🔖 Tags", callback_data="m:tags"), B("🧹 Duplicates", callback_data="m:dupes")],
         [B("💾 Disk report", callback_data="m:disk")],
     ])
 
@@ -88,9 +107,7 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     mode = st["mode"]
     folders = store.list_subfolders(path)
     files = store.list_files(path, sort=st["sort"])
-    favs = [f for f in files if f.get("favourite")]
-    rest = [f for f in files if not f.get("favourite")]
-    files = favs + rest
+    files = favourites_first(files, st["sort"])
     st["children"] = folders
     st["view_ids"] = [f["message_id"] for f in files]
 
@@ -146,13 +163,18 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
             top.append([B("🗑 Delete this folder and everything in it", callback_data="dtree")])
         header_lines.append("🗑 Tap a file to move it to Trash, or open a folder.")
 
+    if mode in ("store", "move", "copy"):
+        st["recents"] = [p for p in store.recent_folders() if p != path]
+        for i, p in enumerate(st["recents"]):
+            top.append([B(f"🕘 {format_breadcrumb(p)}"[:60], callback_data=f"rf:{i}")])
+
     if mode in ("store", "browse", "move", "copy", "movefolder"):
         top.append([B("➕ New folder", callback_data="newf")])
     bottom = [B("🏠 Main menu", callback_data="menu")]
     if path != "Root":
         bottom.insert(0, B("⬆️ Up", callback_data="up"))
 
-    kb = InlineKeyboardMarkup(rows + top + [bottom])
+    kb = InlineKeyboardMarkup(undo_rows(st) + rows + top + [bottom])
     titles = {
         "browse": "📂 Browse", "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
         "movefolder": "📁 Move folder to", "rename": "✏️ Rename", "delete": "🗑 Delete",
@@ -168,7 +190,9 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
 def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, InlineKeyboardMarkup]:
     mid = rec["message_id"]
     fav = rec.get("favourite")
-    share = "Active 🔗" if rec.get("share_token") else "Off"
+    expires = rec.get("share_expires_at")
+    live = rec.get("share_token") and (not expires or expires > now_ist_iso())
+    share = "Active 🔗" if live else "Off"
     icon = file_type_emoji(effective_type(rec))
     lines = [
         f"{icon} <b>{esc(rec['filename'])}</b>",
@@ -191,12 +215,18 @@ def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, Inlin
         step.append(B(f"{at + 1}/{len(siblings)}", callback_data="noop"))
         if at < len(siblings) - 1:
             step.append(B("Next ⏩", callback_data=f"fi:{siblings[at + 1]}"))
+    if rec.get("tags"):
+        lines.append("🔖 " + esc(" ".join(f"#{t}" for t in rec["tags"].split(","))))
+    if rec.get("note"):
+        lines.append(f"📝 {esc(rec['note'])}")
     kb = InlineKeyboardMarkup(([step] if step else []) + [
         [B("📤 Retrieve", callback_data=f"get:{mid}"),
          B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
         [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
         [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
-        [B("🔗 Share", callback_data=f"share:{mid}"), B("🗑 Move to Trash", callback_data=f"del:{mid}")],
+        [B("🔖 Tags", callback_data=f"tag:{mid}"), B("📝 Note", callback_data=f"note:{mid}")],
+        [B("📂 Open folder", callback_data=f"of:{mid}"), B("🔗 Share", callback_data=f"share:{mid}")],
+        [B("🗑 Move to Trash", callback_data=f"del:{mid}")],
         [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
     ])
     return "\n".join(lines), kb
@@ -215,7 +245,7 @@ def results_view(title: str, mids_or_recs: list, st: dict, page_key: str = "rp",
     text = f"<b>{esc(title)}</b>\n📄 {len(mids_or_recs)} file(s)"
     if not mids_or_recs:
         text += "\n<i>Nothing to show.</i>"
-    return text, InlineKeyboardMarkup(rows + controls)
+    return text, InlineKeyboardMarkup(undo_rows(st) + rows + controls)
 
 
 def stats_text(store) -> str:
@@ -251,7 +281,9 @@ def trash_markup(items: list[dict], st: dict) -> InlineKeyboardMarkup:
     rows = []
     for rec in chunk:
         mid = rec["message_id"]
-        rows.append([B(file_label(rec)[:40], callback_data="noop")])
+        gone = datetime.fromisoformat(rec["deleted_at"]) + timedelta(days=TRASH_DAYS)
+        left = max(0, (gone - datetime.now(IST)).days + 1)
+        rows.append([B(f"⏳ {left}d · {file_label(rec)}"[:50], callback_data="noop")])
         rows.append([B("♻️ Restore", callback_data=f"trs:{mid}"), B("🗑 Delete now", callback_data=f"trd:{mid}")])
     nav = nav_row(page, total_pages, prefix="tp")
     if nav:
@@ -312,20 +344,37 @@ def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
         [B("📤 Retrieve all", callback_data="mb:get"), B("⭐ Favourite", callback_data="mb:fav")],
         [B("📋 Copy", callback_data="mb:copy"), B("🔀 Move", callback_data="mb:move")],
         [B("✏️ Rename pattern", callback_data="mb:ren"), B("🏷 Set type", callback_data="mb:type")],
-        [B("🗑 Move to Trash", callback_data="mb:del")],
+        [B("🔖 Add tags", callback_data="mb:tag"), B("🗑 Move to Trash", callback_data="mb:del")],
         [B("◀ Back", callback_data="sel:back"), B("🏠 Main menu", callback_data="menu")],
     ])
     return text, kb
 
 
-def share_text(rec: dict, link: str) -> str:
-    return (f"🔗 <b>Share link for</b> {esc(rec['filename'])}\n\n{esc(link)}\n\n"
-            "Anyone with this link can open the bot and receive this one file. "
-            "The link expires after 7 days. Revoke it at any time.")
+EXPIRY_CHOICES = (("1 hour", 1), ("1 day", 24), ("7 days", 168))
 
 
-def share_markup(mid: int) -> InlineKeyboardMarkup:
+def expiry_markup(prefix: str, back: str) -> InlineKeyboardMarkup:
+    """Buttons with callback data ``<prefix>:<hours>:<once>``."""
     return InlineKeyboardMarkup([
-        [B("❌ Revoke link", callback_data=f"unshare:{mid}")],
-        [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Main menu", callback_data="menu")],
+        [B(f"⏱ {label}", callback_data=f"{prefix}:{hours}:0") for label, hours in EXPIRY_CHOICES],
+        [B("1️⃣ One-time (valid 7 days)", callback_data=f"{prefix}:168:1")],
+        [B("◀ Back", callback_data=back), B("🏠 Main menu", callback_data="menu")],
     ])
+
+
+def share_text(name: str, link: str, expires_at: str | None, once: bool, what: str = "this one file") -> str:
+    until = (expires_at or "")[:16].replace("T", " ") or "you revoke it"
+    use = "It works once." if once else "It can be used until it expires."
+    return (f"🔗 <b>Share link for</b> {esc(name)}\n\n{esc(link)}\n\n"
+            f"Anyone with this link can receive {what}.\n⏱ Expires: {esc(until)}\n{use}")
+
+
+def share_markup(revoke: str, back: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [B("❌ Revoke link", callback_data=revoke)],
+        [B("◀ Back", callback_data=back), B("🏠 Main menu", callback_data="menu")],
+    ])
+
+
+def confirm_markup(yes: str, no: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[B("✅ Yes, delete", callback_data=yes), B("❌ Cancel", callback_data=no)]])

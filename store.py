@@ -32,7 +32,10 @@ CREATE TABLE IF NOT EXISTS files (
     card_file_id    TEXT,
     file_unique_id  TEXT,
     deleted_at      TEXT,
-    trash_origin    TEXT
+    trash_origin    TEXT,
+    tags            TEXT,
+    note            TEXT,
+    share_once      INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS idx_files_unique ON files(file_unique_id);
@@ -41,6 +44,15 @@ CREATE INDEX IF NOT EXISTS idx_files_share ON files(share_token);
 CREATE TABLE IF NOT EXISTS folders (
     path       TEXT PRIMARY KEY,
     created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pins (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS recent_folders (path TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS folder_shares (
+    path       TEXT PRIMARY KEY,
+    token      TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    once       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS size_history (
@@ -54,6 +66,7 @@ FILE_COLUMNS = (
     "message_id", "filename", "folder", "type", "stored_at", "file_size",
     "favourite", "share_token", "share_expires_at", "duration", "thumb_file_id",
     "card_file_id", "file_unique_id", "deleted_at", "trash_origin",
+    "tags", "note", "share_once",
 )
 UPDATABLE_COLUMNS = set(FILE_COLUMNS) - {"message_id"}
 
@@ -80,6 +93,11 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(SCHEMA)
+        # Databases made by older versions are missing the newer columns.
+        have = {r["name"] for r in self._conn.execute("PRAGMA table_info(files)")}
+        for column, kind in (("tags", "TEXT"), ("note", "TEXT"), ("share_once", "INTEGER")):
+            if column not in have:
+                self._conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
         with self._tx() as c:
             self._ensure_folder_conn(c, ROOT)
 
@@ -193,6 +211,13 @@ class Store:
                     (remap(row["path"]), row["created_at"]),
                 )
             self._ensure_folder_conn(c, new_path)
+            for table in ("pins", "recent_folders", "folder_shares"):
+                for row in c.execute(
+                    f"SELECT path FROM {table} WHERE {_folder_prefix_clause('path')}",
+                    (old_path, len(old_path) + 1, old_path + "/"),
+                ).fetchall():
+                    c.execute(f"UPDATE OR REPLACE {table} SET path = ? WHERE path = ?",
+                              (remap(row["path"]), row["path"]))
             file_rows = c.execute(
                 f"SELECT message_id, folder, trash_origin FROM files WHERE {_folder_prefix_clause()}",
                 (old_path, len(old_path) + 1, old_path + "/"),
@@ -227,6 +252,9 @@ class Store:
     def delete_folder_tree_rows(self, path: str) -> None:
         path = normalize_path(path)
         with self._tx() as c:
+            for table in ("pins", "recent_folders", "folder_shares"):
+                c.execute(f"DELETE FROM {table} WHERE {_folder_prefix_clause('path')}",
+                          (path, len(path) + 1, path + "/"))
             if path == ROOT:
                 c.execute("DELETE FROM folders WHERE path != ?", (ROOT,))
             else:
@@ -336,6 +364,7 @@ class Store:
             "newest": "stored_at DESC, message_id DESC",
             "oldest": "stored_at ASC, message_id ASC",
             "alpha": "lower(filename) ASC, message_id ASC",
+            "size": "COALESCE(file_size, 0) DESC, message_id DESC",
         }.get(sort)
         if order is None:
             raise ValueError(f"Unknown sort order: {sort}")
@@ -355,10 +384,11 @@ class Store:
         file_type: str | None = None,
         since: str | None = None,
     ) -> list[dict]:
-        q = (query or "").strip().lower()
+        q = (query or "").strip().lower().lstrip("#")
         results = []
         for item in self.all_files():
-            if q not in item["filename"].lower():
+            haystack = " ".join((item["filename"], item.get("tags") or "", item.get("note") or ""))
+            if q not in haystack.lower():
                 continue
             if folder is not None and not is_within(item["folder"], folder):
                 continue
@@ -530,7 +560,8 @@ class Store:
     def revoke_share_token(self, message_id: int) -> None:
         with self._tx() as c:
             c.execute(
-                "UPDATE files SET share_token = NULL, share_expires_at = NULL WHERE message_id = ?",
+                "UPDATE files SET share_token = NULL, share_expires_at = NULL, share_once = NULL "
+                "WHERE message_id = ?",
                 (int(message_id),),
             )
 
@@ -544,6 +575,94 @@ class Store:
             (token, now),
         )
         return _row_to_dict(rows[0]) if rows else None
+
+    def create_share(self, message_id: int, ttl_hours: int, once: bool = False) -> str:
+        """Replace any existing link for this file with a new one."""
+        self.revoke_share_token(message_id)
+        token = self.get_or_create_share_token(message_id, ttl_hours)
+        self.update_file(message_id, share_once=1 if once else 0)
+        return token
+
+    def create_folder_share(self, path: str, ttl_hours: int, once: bool = False) -> str:
+        expires = (datetime.now(IST) + timedelta(hours=ttl_hours)).isoformat(timespec="seconds")
+        token = secrets.token_urlsafe(16)
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO folder_shares VALUES (?, ?, ?, ?)",
+                      (normalize_path(path), token, expires, int(once)))
+        return token
+
+    def get_folder_share(self, path: str) -> dict | None:
+        rows = self._query("SELECT * FROM folder_shares WHERE path = ? AND expires_at > ?",
+                           (normalize_path(path), now_ist_iso()))
+        return dict(rows[0]) if rows else None
+
+    def find_folder_share(self, token: str) -> dict | None:
+        rows = self._query("SELECT * FROM folder_shares WHERE token = ? AND expires_at > ?",
+                           (token, now_ist_iso()))
+        return dict(rows[0]) if rows else None
+
+    def revoke_folder_share(self, path: str) -> None:
+        with self._tx() as c:
+            c.execute("DELETE FROM folder_shares WHERE path = ?", (normalize_path(path),))
+
+    def tree_files(self, path: str) -> list[dict]:
+        return sorted(self._tree_live_files(path), key=lambda f: (f["folder"], f["filename"].lower()))
+
+    # ------------------------------------------------------------------
+    # tags, pins, recent folders, duplicates
+    # ------------------------------------------------------------------
+
+    def set_tags(self, message_id: int, tags: list[str]) -> None:
+        clean = sorted({t.strip().lstrip("#").lower() for t in tags} - {""})
+        self.update_file(message_id, tags=",".join(clean) or None)
+
+    def tag_counts(self) -> list[tuple[str, int]]:
+        counts: dict[str, int] = {}
+        for f in self.all_files():
+            for tag in (f.get("tags") or "").split(","):
+                if tag:
+                    counts[tag] = counts.get(tag, 0) + 1
+        return sorted(counts.items())
+
+    def files_with_tag(self, tag: str) -> list[dict]:
+        hits = [f for f in self.all_files() if tag in (f.get("tags") or "").split(",")]
+        return sorted(hits, key=lambda f: f["stored_at"] or "", reverse=True)
+
+    def pins(self) -> list[str]:
+        return [r["path"] for r in self._query("SELECT path FROM pins ORDER BY path")]
+
+    def toggle_pin(self, path: str) -> bool:
+        path = normalize_path(path)
+        with self._tx() as c:
+            if c.execute("DELETE FROM pins WHERE path = ?", (path,)).rowcount:
+                return False
+            c.execute("INSERT INTO pins VALUES (?)", (path,))
+            return True
+
+    def touch_folder(self, path: str) -> None:
+        path = normalize_path(path)
+        if path == ROOT:
+            return
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO recent_folders VALUES "
+                      "(?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM recent_folders))", (path,))
+
+    def recent_folders(self, limit: int = 3) -> list[str]:
+        rows = self._query("SELECT path FROM recent_folders ORDER BY seq DESC LIMIT ?", (limit,))
+        return [r["path"] for r in rows]
+
+    def duplicate_groups(self) -> list[list[dict]]:
+        """Live copies of the same file. The one to keep comes first."""
+        groups: dict[str, list[dict]] = {}
+        for f in self.all_files():
+            if f.get("file_unique_id"):
+                groups.setdefault(f["file_unique_id"], []).append(f)
+
+        def keep_order(f: dict):
+            return (not f["favourite"], not f.get("share_token"), not (f.get("tags") or f.get("note")),
+                    f["stored_at"] or "", f["message_id"])
+
+        return [sorted(g, key=keep_order) for g in groups.values() if len(g) > 1]
 
     # ------------------------------------------------------------------
     # size history
