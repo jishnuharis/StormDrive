@@ -339,3 +339,20 @@ def test_backfill_reads_details_from_forwarded_video(bot_env):
 
 async def _noop(replies, text):
     replies.append(text)
+
+
+def test_caption_is_a_quote_block_and_fits_telegram_limit(bot_env):
+    import cards
+
+    store = make_store(bot_env)
+    for n in range(12):  # long names, so the quote block is as large as it can get
+        store.add_file({"message_id": 300 + n, "filename": "a-very-long-file-name-" * 3 + str(n) + ".mp4",
+                        "folder": "Root/Work", "type": "video", "stored_at": "2026-12-23T10:00:00+05:30",
+                        "file_size": 123456789, "duration": 3725, "file_unique_id": f"long{n}"})
+    st = _browse_state()
+    _, caption, _ = run(cards.build_browse(FakeBot(), store, st))
+    assert caption.count("<blockquote>") == 1 and caption.count("</blockquote>") == 1
+    assert "<pre>" not in caption
+    assert len(caption) <= cards.CAPTION_LIMIT
+    rows = caption.split("<blockquote>")[1].split("</blockquote>")[0].splitlines()
+    assert rows and rows[0].startswith("1. ")

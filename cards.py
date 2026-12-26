@@ -22,6 +22,7 @@ from media import (
     SHEET_CELL,
     effective_type,
     fetch_thumbnail_bytes,
+    file_type_emoji,
     format_bytes,
     format_duration,
     render_contact_sheet,
@@ -74,16 +75,18 @@ def sheet_page(items: list, page: int) -> tuple[list, int, int]:
 
 
 def _row(i: int, rec: dict, st: dict) -> str:
-    """One aligned, plain-ASCII row of the caption's code block."""
+    """One line of the quoted list: number, name, then size and duration."""
     multi = bool(st.get("multi"))
     selected = rec["message_id"] in st.get("selected", set())
-    mark = ("[x]" if selected else "[ ]") if multi else ""
-    star = "*" if rec.get("favourite") else " "
-    name = _short(rec["filename"], CAPTION_NAME_LIMIT).ljust(CAPTION_NAME_LIMIT)
-    kind = effective_type(rec).ljust(8)
-    size = format_bytes(rec.get("file_size")).rjust(9)
-    dur = (format_duration(rec.get("duration")) or "").rjust(7)
-    return f"{mark}{star}{i:>2} {name} {kind} {size} {dur}".rstrip()
+    mark = ("☑️ " if selected else "⬜ ") if multi else ""
+    fav = "⭐ " if rec.get("favourite") else ""
+    icon = file_type_emoji(effective_type(rec))
+    name = esc(_short(rec["filename"], CAPTION_NAME_LIMIT))
+    parts = [format_bytes(rec.get("file_size"))]
+    if rec.get("duration"):
+        parts.append(format_duration(rec["duration"]))
+    details = " · ".join(p for p in parts if p)
+    return f"{mark}{fav}{i}. {icon} {name} <i>({esc(details)})</i>"
 
 
 def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
@@ -95,10 +98,10 @@ def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_fi
         return "\n".join(head + ["No files here yet."])[:CAPTION_LIMIT]
 
     rows = [_row(i, rec, st) for i, rec in enumerate(chunk, start=1)]
-    foot = "Tap [ ] boxes to select, then press Done." if st.get("multi") else "Tap a number to open a file."
+    foot = "Tap ⬜ boxes to select, then press Done." if st.get("multi") else "Tap a number to open a file."
     # Drop trailing rows only if the caption would exceed Telegram's limit.
     while rows:
-        block = "<pre>" + esc("\n".join(rows)) + "</pre>"
+        block = "<blockquote>" + "\n".join(rows) + "</blockquote>"
         text = "\n".join(head + [block, foot])
         if len(text) <= CAPTION_LIMIT:
             return text
