@@ -4,7 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libmagic1 && rm
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
-COPY . .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY config.py store.py paths.py migrate.py media.py disk_report.py views.py cards.py archive.py handlers.py main.py ./
 
+ENV DB_PATH=/data/stormdrive.sqlite
+VOLUME ["/data"]
 CMD ["python", "main.py"]

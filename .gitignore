@@ -1,1 +1,8 @@
-.idea/
+.idea/__pycache__/
+.pytest_cache/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.pre-sqlite.bak.json
+thumbs/
+backups/

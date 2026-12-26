@@ -1,244 +1,125 @@
-# 📦 StormDrive - A Telegram File Archive Bot
+# StormDrive
 
-A personal Telegram bot that turns a private group chat into a structured file archive — store, organise, search, and retrieve any file type through an interactive inline keyboard interface.
+A private Telegram bot that turns a private group into a file archive. You send files to the bot, organise them into folders, and retrieve them later from an inline menu. The files themselves live in the archive group. The bot keeps the metadata in a SQLite database.
 
----
-
-## Table of Contents
-
-- [Features](#features)
-- [Architecture Overview](#architecture-overview)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Running the Bot](#running-the-bot)
-- [Commands](#commands)
-- [File Organisation](#file-organisation)
-- [Supported File Types](#supported-file-types)
-- [Database & Backup](#database--backup)
-- [Security](#security)
-- [Disk Report](#disk-report)
-
----
+Only the owner can use the bot. Anyone else who joins the archive group is removed automatically.
 
 ## Features
 
-- **Folder tree** — create nested folders, rename, move, and delete them
-- **File management** — store, rename, move, copy, delete, and mark files as favourites
-- **Search** — fuzzy filename search across the entire archive
-- **Recent files** — quick view of the last 10 uploaded files
-- **Pagination** — browse large folders page by page (10 items per page)
-- **Sorting** — sort files by newest, oldest, or alphabetical order
-- **Stats** — full folder-tree breakdown with file counts
-- **Disk report** — visual PNG dashboard showing storage usage and backup health
-- **Automatic backups** — rolling JSON backups (5 generations) with corruption recovery
-- **Archive group protection** — auto-kicks anyone other than the owner who joins the archive group
-
----
-
-## Architecture Overview
-
-```
-main.py
-├── Config & constants
-├── JSON database layer  (load, save, rotate backups, migrate timestamps)
-├── DB helpers           (path normalisation, search, folder tree ops)
-├── File type classifier (extension → type, emoji mapping)
-├── Auth guard           (single-owner access control)
-├── Conversation handler (PTB ConversationHandler with 8 states)
-├── Command handlers     (/start /menu /search /recent /stats /help …)
-├── Inline button router (button_handler dispatches all callback queries)
-├── Disk report renderer (Pillow-based PNG dashboard)
-└── Archive group guard  (ChatMemberHandler auto-kicks intruders for security)
-```
-
-The bot uses **python-telegram-bot v20+** (async) and stores all metadata in a local `metadata.json` file. The actual files are forwarded to and stored in the Telegram archive group; the bot only keeps the `message_id` pointers.
-
----
+- Folder tree with create, rename, move and delete. Empty folders are kept.
+- Store mode: send files into the open folder. Files sent outside Store mode go to an Inbox folder.
+- Browse as a list or as cards. Cards show a rendered thumbnail with a duration badge for videos, like a phone gallery.
+- Search by file name, scoped to the current folder or all folders, filtered to the last 7 or 30 days.
+- Browse by type, Recent and Favourites views.
+- Multi-select with bulk retrieve, favourite, copy, move, rename pattern, set type and delete.
+- Trash: deleted files stay recoverable for 30 days, then they are removed for good.
+- Duplicate detection: you are asked before a file that is already in the archive is stored again.
+- Share links for single files. Links expire after 7 days and can be revoked.
+- Daily automatic backup to the owner's DM, and manual `/backup` and `/restore`.
+- Disk report image with storage use, file-type breakdown, backup health and storage over time.
 
 ## Requirements
 
-- Python 3.10+
-- `python-telegram-bot[job-queue]` v20+
-- `Pillow` (for the `/disk` report image)
-- A Telegram bot token (from [@BotFather](https://t.me/BotFather))
-- A **private Telegram group** to act as the file archive backend
+- Python 3.10 or newer (the Docker image uses 3.12)
+- A bot token from [@BotFather](https://t.me/BotFather)
+- A private Telegram group to act as the archive, with the bot added as an admin
+- `libmagic` on the system, for detecting file types from their content. Without it, documents with unknown extensions are stored as "other" and the owner gets a notice on startup.
 
-### Install dependencies
-
-```bash
-pip install "python-telegram-bot[job-queue]" Pillow
-```
-
----
-
-## Installation
+## Setup
 
 ```bash
-git clone <your-repo-url>
-cd <repo-directory>
-pip install "python-telegram-bot[job-queue]" Pillow
+pip install -r requirements.txt
 ```
-
----
 
 ## Configuration
 
-All configuration is done via **environment variables**. No config file is needed.
+Configuration is through environment variables.
 
 | Variable | Required | Description |
 |---|---|---|
-| `BOT_TOKEN` | ✅ | Telegram bot token from BotFather |
-| `ARCHIVE_CHAT_ID` | ✅ | Numeric ID of the private archive group (negative number) |
-| `OWNER_ID` | ✅ | Your Telegram user ID — the only user who can operate the bot |
-| `DB_PATH` | ☐ | Path to the metadata JSON file (default: `metadata.json`) |
+| `BOT_TOKEN` | yes | Bot token from BotFather |
+| `ARCHIVE_CHAT_ID` | yes | Numeric ID of the archive group (a negative number) |
+| `OWNER_ID` | yes | Your Telegram user ID. The only user who can operate the bot |
+| `DB_PATH` | no | SQLite database path. Default `stormdrive.sqlite` |
 
-### Example
+If `DB_PATH` ends in `.json` (the old format), the bot imports it into a sibling `.sqlite` file on startup. The original JSON file is copied to a `.pre-sqlite.bak.json` backup and is not modified.
+
+Backups are stored in a `backups` folder next to the database, and thumbnail renders are cached in a `thumbs` folder next to it.
+
+## Running
 
 ```bash
-export BOT_TOKEN="123456:ABC-DEF..."
+export BOT_TOKEN="123456:ABC..."
 export ARCHIVE_CHAT_ID="-1001234567890"
 export OWNER_ID="987654321"
-export DB_PATH="/data/metadata.json"   # optional
-```
-
-> **Tip:** Use a `.env` file and load it with `python-dotenv`, or set these in your systemd unit / Docker environment.
-
----
-
-## Running the Bot
-
-```bash
 python main.py
 ```
 
-The bot uses long-polling. On startup it checks the database for corruption and migrates any legacy UTC timestamps to IST automatically.
-
-### Running with Docker (example)
-
-```dockerfile
-FROM python:3.11-slim
-WORKDIR /app
-COPY main.py .
-RUN pip install "python-telegram-bot[job-queue]" Pillow
-ENV DB_PATH=/data/metadata.json
-VOLUME ["/data"]
-CMD ["python", "main.py"]
-```
+### Docker
 
 ```bash
+docker build -t stormdrive .
 docker run -d \
   -e BOT_TOKEN="..." \
   -e ARCHIVE_CHAT_ID="..." \
   -e OWNER_ID="..." \
   -v /your/data/dir:/data \
-  your-image-name
+  stormdrive
 ```
 
----
+The database and its backups live in `/data`.
 
 ## Commands
 
-| Command | Description |
+| Command | What it does |
 |---|---|
-| `/start` | Open the main menu |
-| `/menu` | Open the main menu (alias) |
-| `/search` | Search files by name |
-| `/recent` | View the 10 most recently stored files |
-| `/stats` | Full folder tree with file counts |
-| `/help` | Show available commands |
-| `/backup` | Send a copy of the database file to your DM |
-| `/restore` | Restore the database from a previously sent backup file |
-| `/disk` | Generate a visual disk-usage and backup-health report |
-| `/joinme` | Get a single-use invite link to the archive group (auto-promotes you to admin) |
-| `/cancel` | Cancel the current operation |
+| `/start`, `/menu` | Open the main menu |
+| `/search` | Search file names |
+| `/recent` | The 10 most recently stored files |
+| `/trash` | Deleted files that can still be restored |
+| `/stats` | Folder statistics |
+| `/disk` | Disk and archive report image |
+| `/backup` | Send a database snapshot to your DM |
+| `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
+| `/backfill` | Fill in thumbnails, durations and sizes for files stored by older versions. Run it once after upgrading. |
+| `/joinme` | Single-use invite link to the archive group |
+| `/cancel` | Cancel the current prompt |
+| `/help` | Short help |
 
----
+## Using the bot
 
-## File Organisation
+- **Store.** Open Store from the menu, navigate to a folder, then send files. The caption becomes the file name. Without a caption, the original file name is used, including its extension.
+- **Inbox.** Any file sent outside Store mode is saved to `Root/Inbox`.
+- **Cards.** In a folder, tap Cards to see one card per file, ten per page. Each card shows the name, type, size, duration and date. Tap Open for details or Retrieve to receive the file.
+- **Select.** Tap Select, pick files, then Done for bulk actions.
+- **Share.** Open a file and tap Share link. Anyone with the link can open the bot and receive that one file. The link expires after 7 days. You can revoke it from the same screen.
+- **Trash.** Deleting a file or folder moves it to Trash. Restore it from Trash, or delete it for good. Items in Trash older than 30 days are removed by the daily job.
 
-Files are organised in a virtual folder tree rooted at **Root**. Paths are stored as strings in the format `Root/FolderA/SubfolderB`.
+## Data and backups
 
-### Operations available via the inline menu
-
-- **Browse** folders and files
-- **Create** new folders
-- **Store** files (send any supported file; caption becomes the filename)
-- **Retrieve** files (bot forwards the file from the archive group)
-- **Delete** files or entire folder trees
-- **Rename** files or folders
-- **Move** files or folders to a different location
-- **Copy** files to another folder
-- **Favourite** / unfavourite files
-- **Sort** files (newest / oldest / alphabetical)
-
----
-
-## Supported File Types
-
-| Category | Extensions |
-|---|---|
-| 🎬 Video | mp4, mkv, mov, avi, webm, flv, m4v, 3gp, ts, wmv, … |
-| 🎵 Audio | mp3, m4a, flac, wav, ogg, opus, aac, wma, aiff, … |
-| 🖼️ Image | jpg, jpeg, png, gif, webp, bmp, heic, tiff, svg, avif, … |
-| 📄 Document | pdf, doc, docx, xls, xlsx, ppt, pptx, txt, csv, epub, … |
-| 🗂️ Archive | zip, rar, 7z, tar, gz, bz2, xz, zst, iso, … |
-| ⚙️ App | apk, aab, ipa, exe, msi, dmg, deb, rpm, … |
-| 🧩 Code | json, xml, yaml, html, css, js, py, java, kt, sql, sh, … |
-| 🔤 Font | ttf, otf, woff, woff2 |
-
-Telegram voice messages, stickers, and photos are also stored natively.
-
----
-
-## Database & Backup
-
-Metadata is stored in a single JSON file (`metadata.json` by default). Each entry is keyed by the archive group `message_id` and contains:
-
-```json
-{
-  "12345": {
-    "filename": "project_report.pdf",
-    "folder": "Root/Work/2024",
-    "type": "document",
-    "stored_at": "2024-08-01T14:30:00+05:30",
-    "file_size": 204800,
-    "favourite": false
-  }
-}
-```
-
-### Backup strategy
-
-- On every save, a rolling set of **5 backup files** (`metadata.backup.1.json` … `metadata.backup.5.json`) is maintained.
-- On startup, if the main file is missing or corrupt, the bot automatically recovers from the most recent healthy backup.
-- Use `/backup` to receive the live database as a file in your DM at any time.
-- Use `/restore` to upload a previously received backup and replace the live database.
-
----
+- The database is SQLite with WAL mode. Each change runs in a transaction, so a tap cannot leave the database half-written.
+- A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk.
+- On startup, if the database cannot be opened, the newest valid snapshot is restored automatically.
+- `/restore` replaces the live database. The previous database is saved as `stormdrive-pre-restore-*.sqlite` in the backups folder first.
+- Menu state (current folder, selections) is kept in memory. It resets when the bot restarts. Your files and metadata do not.
 
 ## Security
 
-- **Single-owner access** — every command and callback is gated by `OWNER_ID`. Anyone else gets an `⛔ Unauthorized` response.
-- **Archive group protection** — the bot listens for `chat_member` events on the archive group. Any non-owner who joins is immediately kicked and banned, and you receive an intruder alert in your DM.
-- The bot never exposes file contents or invite links to anyone other than the owner.
+- Every command and button checks `OWNER_ID`. Anyone else gets "Unauthorized".
+- Share links are the one exception. Anyone who has a valid link can receive that single file. Links expire after 7 days and can be revoked, and the token is 16 random bytes.
+- The archive group guard removes anyone other than the owner who joins, and sends an alert to the owner's DM.
 
----
+## Limitations
 
-## Disk Report
+- Thumbnails come from Telegram's own thumbnails, or from the photo itself. Videos get a duration badge, not a frame chosen at a timestamp. Telegram does not let a bot download files over 20 MB, so frames are not extracted from full videos.
+- Files without a thumbnail show a text placeholder card.
+- Records stored before this version have no thumbnails, durations or sizes until you run `/backfill`.
 
-`/disk` generates a PNG image showing:
+## Tests
 
-- Total file count and storage used
-- Per-type breakdown (video, audio, document, etc.) with size bars
-- Size of each database file (live + backups)
-- Backup health indicators (healthy / corrupt / missing)
-- `DB_PATH` environment variable status
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
 
-Sizes are fetched live from Telegram for files under 20 MB and cached in the metadata for subsequent calls.
-
----
-
-## Timestamps
-
-All timestamps are stored and displayed in **IST (UTC+5:30)**. On startup the bot automatically migrates any legacy UTC timestamps in the database to IST.
+The tests cover path handling, the store (folders, trash, share tokens, search, size history), JSON migration, thumbnail and disk report rendering, and the bot's callback flows. The callback tests use a fake bot, so they do not talk to Telegram. Live behaviour (uploads, thumbnails from real messages, flood limits when sending many cards) still needs a manual check on a real archive.

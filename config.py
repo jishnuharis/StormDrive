@@ -1,0 +1,55 @@
+"""Environment configuration and constants."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+PAGE_SIZE = 10
+RECENT_N = 10
+TRASH_DAYS = 30
+BACKUP_KEEP = 14
+DUPLICATE_WARN = True
+
+# Telegram callback_data must stay within 64 bytes.
+CALLBACK_MAX_BYTES = 64
+
+
+def _required(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(f"Missing required environment variable: {name}")
+    return value
+
+
+BOT_TOKEN = _required("BOT_TOKEN")
+ARCHIVE_CHAT_ID = int(_required("ARCHIVE_CHAT_ID"))
+OWNER_ID = int(_required("OWNER_ID"))
+
+
+def _resolve_db_path() -> tuple[Path, Path | None]:
+    """Return (sqlite_path, legacy_json_path).
+
+    A DB_PATH ending in .json is the old format. It is migrated into a sibling
+    .sqlite file, and the .json file itself is left untouched.
+    """
+    raw = Path(os.environ.get("DB_PATH", "stormdrive.sqlite"))
+    if raw.suffix.lower() == ".json":
+        return raw.with_suffix(".sqlite"), raw
+    return raw, None
+
+
+DB_FILE, LEGACY_JSON = _resolve_db_path()
+DATA_DIR = DB_FILE.parent
+BACKUP_DIR = DATA_DIR / "backups"
+THUMB_DIR = DATA_DIR / "thumbs"
+
+for _d in (DATA_DIR, BACKUP_DIR, THUMB_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+
+def now_label() -> str:
+    return datetime.now(IST).strftime("%d %b %Y, %I:%M %p") + " IST"
