@@ -34,8 +34,8 @@ from views import NEXT_SORT, SORTS, esc
 
 log = logging.getLogger(__name__)
 
-SHEET_COLS = 4
-SHEET_PER_PAGE = SHEET_COLS * 3
+SHEET_COLS = 3
+SHEET_PER_PAGE = SHEET_COLS * 4
 BUTTONS_PER_ROW = 6
 FOLDER_COLS = 2
 NAME_LIMIT = 28
@@ -171,7 +171,14 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
     chunk, page, total_pages = sheet_page(files, st.get("cpage", 0))
     st["cpage"] = page
     thumbs = await asyncio.gather(*(_cell_bytes(bot, rec) for rec in chunk))
-    photo = render_contact_sheet(list(thumbs), SHEET_COLS)
+    header = f"{path}  ·  {len(files)} file(s)  ·  {len(folders)} folder(s)"
+    if total_pages > 1:
+        header += f"  ·  page {page + 1}/{total_pages}"
+    if not chunk and folders:
+        empty = f"No files here. Open a folder below ({len(folders)})."
+    else:
+        empty = "This folder is empty."
+    photo = render_contact_sheet(list(thumbs), SHEET_COLS, header=header, empty_text=empty)
     caption = _caption(path, chunk, page, total_pages, len(files), st)
     keyboard = _keyboard(store, path, folders, chunk, page, total_pages, st)
     return photo, caption, keyboard

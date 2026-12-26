@@ -371,23 +371,50 @@ def render_thumbnail(
 SHEET_CELL = (240, 135)
 
 
+def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> str:
+    """Shorten ``text`` with an ellipsis until it fits ``max_width`` pixels."""
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    while text and draw.textlength(text + "…", font=font) > max_width:
+        text = text[:-1]
+    return text + "…"
+
+
 def render_contact_sheet(thumbs: list[bytes], cols: int, cell: tuple[int, int] = SHEET_CELL,
-                         pad: int = 6) -> bytes:
+                         pad: int = 6, header: str = "", empty_text: str = "") -> bytes:
     """Lay out thumbnails in a grid, numbered 1..N in reading order, as one JPEG.
 
-    Each thumbnail is centre-cropped to ``cell``. A thumbnail that cannot be
-    decoded gets a placeholder, so one bad file never breaks the sheet.
+    ``header`` is drawn on a band across the top. ``empty_text`` is drawn in the
+    middle when there are no thumbnails. The grid is kept close to 4:3 so that
+    Telegram does not crop the sheet in chat. A thumbnail that cannot be decoded
+    gets a placeholder, so one bad file never breaks the sheet.
     """
     rows = max(1, math.ceil(len(thumbs) / cols))
+    band = 44 if header else 0
     width = cols * cell[0] + (cols + 1) * pad
-    height = rows * cell[1] + (rows + 1) * pad
+    height = band + rows * cell[1] + (rows + 1) * pad
     canvas = Image.new("RGB", (width, height), (28, 28, 30))
     draw = ImageDraw.Draw(canvas)
     font = _load_font(18)
+
+    if header:
+        head_font = _load_font(20)
+        draw.rectangle([0, 0, width, band], fill=(45, 45, 50))
+        text = _fit_text(draw, header, head_font, width - 2 * pad)
+        draw.text((pad + 2, 10), text, font=head_font, fill=(240, 240, 240))
+
+    if not thumbs and empty_text:
+        empty_font = _load_font(24)
+        text = _fit_text(draw, empty_text, empty_font, width - 4 * pad)
+        bbox = draw.textbbox((0, 0), text, font=empty_font)
+        tx = (width - (bbox[2] - bbox[0])) // 2 - bbox[0]
+        ty = band + (height - band) // 2 - (bbox[3] - bbox[1]) // 2 - bbox[1]
+        draw.text((tx, ty), text, font=empty_font, fill=(200, 200, 205))
+
     for i, data in enumerate(thumbs):
         row, col = divmod(i, cols)
         x = pad + col * (cell[0] + pad)
-        y = pad + row * (cell[1] + pad)
+        y = band + pad + row * (cell[1] + pad)
         try:
             with Image.open(io.BytesIO(data)) as src:
                 img = _fit_cover(src.convert("RGB"), cell)
