@@ -1,4 +1,4 @@
-"""Text and keyboard builders. No emoji in the UI text this module produces."""
+"""Text and keyboard builders. Emoji match the original bot's UI."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ from telegram import InlineKeyboardButton as B
 from telegram import InlineKeyboardMarkup
 
 from config import IST, PAGE_SIZE, TRASH_DAYS
-from media import effective_type, format_bytes, format_duration
+from media import effective_type, file_type_emoji, format_bytes, format_duration
 from paths import format_breadcrumb, normalize_path
 
-TYPE_ORDER = ["video", "image", "document", "audio", "archive", "app", "code", "font", "other", "voice", "sticker", "photo"]
-SORTS = {"newest": "Newest", "oldest": "Oldest", "alpha": "A to Z"}
+SORTS = {"newest": "🕐 Newest", "oldest": "🕑 Oldest", "alpha": "🔤 A→Z"}
 NEXT_SORT = {"newest": "oldest", "oldest": "alpha", "alpha": "newest"}
 
 
@@ -20,12 +19,8 @@ def esc(text) -> str:
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def menu_row(*buttons):
-    return [b for b in buttons if b is not None]
-
-
 def back_menu_rows() -> list[list[B]]:
-    return [[B("Main menu", callback_data="menu")]]
+    return [[B("🏠 Main menu", callback_data="menu")]]
 
 
 def paginate(items: list, page: int) -> tuple[list, int, int]:
@@ -40,32 +35,29 @@ def nav_row(page: int, total_pages: int, prefix: str = "pg") -> list[B]:
         return []
     row = []
     if page > 0:
-        row.append(B("Prev", callback_data=f"{prefix}:{page - 1}"))
+        row.append(B("◀", callback_data=f"{prefix}:{page - 1}"))
     row.append(B(f"{page + 1}/{total_pages}", callback_data="noop"))
     if page < total_pages - 1:
-        row.append(B("Next", callback_data=f"{prefix}:{page + 1}"))
+        row.append(B("▶", callback_data=f"{prefix}:{page + 1}"))
     return row
 
 
-def type_tag(rec: dict) -> str:
-    return f"[{effective_type(rec)}]"
-
-
-def file_label(rec: dict, selected: bool = False) -> str:
-    fav = "* " if rec.get("favourite") else ""
-    mark = "[x] " if selected else ""
-    return f"{mark}{fav}{rec['filename']} {type_tag(rec)}"[:60]
+def file_label(rec: dict, multi: bool = False, selected: bool = False) -> str:
+    mark = ("✅ " if selected else "⬜ ") if multi else ""
+    fav = "⭐ " if rec.get("favourite") else ""
+    icon = file_type_emoji(effective_type(rec))
+    return f"{mark}{fav}{icon} {rec['filename']}"[:60]
 
 
 def main_menu(owner_disk: bool = True) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [B("Browse", callback_data="m:browse"), B("Store", callback_data="m:store")],
-        [B("Recent", callback_data="m:recent"), B("Favourites", callback_data="m:favs")],
-        [B("Search", callback_data="m:search"), B("By type", callback_data="m:bytype")],
-        [B("Rename", callback_data="m:rename"), B("Delete", callback_data="m:delete")],
-        [B("Inbox", callback_data="m:inbox"), B("Trash", callback_data="m:trash")],
-        [B("Stats", callback_data="m:stats"), B("Storage", callback_data="m:storage")],
-        [B("Disk report", callback_data="m:disk")],
+        [B("📂 Browse", callback_data="m:browse"), B("📥 Store", callback_data="m:store")],
+        [B("📋 Recent", callback_data="m:recent"), B("⭐ Favourites", callback_data="m:favs")],
+        [B("🔍 Search", callback_data="m:search"), B("🗂 By type", callback_data="m:bytype")],
+        [B("✏️ Rename", callback_data="m:rename"), B("🗑 Delete", callback_data="m:delete")],
+        [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
+        [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
+        [B("💾 Disk report", callback_data="m:disk")],
     ])
 
 
@@ -74,11 +66,13 @@ def home_text(store) -> str:
     folders = len(store.all_folder_paths()) - 1
     now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p")
     return (
-        "<b>StormDrive archive</b>\n\n"
-        f"Files: <b>{count:,}</b>\n"
-        f"Folders: <b>{max(folders, 0):,}</b>\n"
-        f"Stored size: <b>{format_bytes(size)}</b>\n\n"
-        f"{now} IST\n"
+        "📦 <b>Archive Vault</b>\n\n"
+        f"📄 Files: <b>{count:,}</b>\n"
+        f"📁 Folders: <b>{max(folders, 0):,}</b>\n"
+        f"💾 Stored: <b>{format_bytes(size)}</b>\n\n"
+        "📂 One place for everything you want to keep.\n"
+        "🔐 Private Vault\n\n"
+        f"🕐 {now} IST\n\n"
         "Choose an action:"
     )
 
@@ -101,25 +95,24 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
 
     rows: list[list[B]] = []
     selected = st.get("selected", set())
+    multi = mode == "browse" and st.get("multi")
     for kind, item in chunk:
         if kind == "folder":
             idx = folders.index(item)
             count = store.tree_file_count(normalize_path(f"{path}/{item}"))
-            rows.append([B(f"{item}/ ({count})", callback_data=f"cd:{idx}")])
+            rows.append([B(f"📁 {item} ({count})", callback_data=f"cd:{idx}")])
         else:
             rec = item
             mid = rec["message_id"]
-            if mode == "browse" and st.get("multi"):
-                rows.append([B(file_label(rec, mid in selected), callback_data=f"sel:{mid}")])
+            if multi:
+                rows.append([B(file_label(rec, True, mid in selected), callback_data=f"sel:{mid}")])
             elif mode == "browse":
                 rows.append([B(file_label(rec), callback_data=f"fi:{mid}")])
             elif mode == "rename":
                 rows.append([B(file_label(rec), callback_data=f"ren:{mid}")])
             elif mode == "delete":
                 rows.append([B(file_label(rec), callback_data=f"del:{mid}")])
-            elif mode == "store":
-                rows.append([B(file_label(rec), callback_data="noop")])
-            else:  # move / copy
+            else:  # store / move / copy / movefolder show files without acting on them
                 rows.append([B(file_label(rec), callback_data="noop")])
 
     nav = nav_row(page, total_pages)
@@ -130,48 +123,47 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     header_lines = []
     if mode == "browse":
         if st.get("multi"):
-            top.append([B(f"Done ({len(selected)} selected)", callback_data="sel:done"),
-                        B("Cancel select", callback_data="sel:off")])
+            top.append([B(f"✅ Done ({len(selected)} selected)", callback_data="sel:done"),
+                        B("✖ Exit select", callback_data="sel:off")])
         else:
-            top.append([B(f"Sort: {SORTS[st['sort']]}", callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
-                        B("Select", callback_data="sel:on")])
-            top.append([B("Cards", callback_data="cards:on"), B("Search here", callback_data="sh:here")])
+            top.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
+                        B("☑️ Select", callback_data="sel:on")])
+            top.append([B("🖼 Cards", callback_data="cards:on"), B("🔍 Search here", callback_data="sh:here")])
             if path != "Root":
-                top.append([B("Folder options", callback_data="finfo")])
+                top.append([B("⚙️ Folder options", callback_data="finfo")])
     elif mode == "store":
-        top.append([B("Store files here", callback_data="stoh")])
-        header_lines.append("Send files now. Captions become file names.")
+        top.append([B("📥 Store files here", callback_data="stoh")])
+        header_lines.append("📨 Send files now. Captions become the file names.")
     elif mode == "move":
-        top.append([B(f"Move {len(st.get('src_ids', []))} file(s) here", callback_data="act:here")])
+        top.append([B(f"📂 Move {len(st.get('src_ids', []))} file(s) here", callback_data="act:here")])
     elif mode == "copy":
-        top.append([B(f"Copy {len(st.get('src_ids', []))} file(s) here", callback_data="act:here")])
+        top.append([B(f"📋 Copy {len(st.get('src_ids', []))} file(s) here", callback_data="act:here")])
     elif mode == "movefolder":
         src = st.get("src_folder", "")
         if path != normalize_path(src) and not path.startswith(normalize_path(src) + "/"):
-            top.append([B("Move folder here", callback_data="act:here")])
+            top.append([B("📁 Move folder here", callback_data="act:here")])
     elif mode == "rename":
         if path != "Root":
-            top.append([B("Rename this folder", callback_data="rdir")])
-        header_lines.append("Tap a file to rename it, or open a folder.")
+            top.append([B("✏️ Rename this folder", callback_data="rdir")])
+        header_lines.append("✏️ Tap a file to rename it, or open a folder.")
     elif mode == "delete":
         if path != "Root":
-            top.append([B("Delete this folder and everything in it", callback_data="dtree")])
-        header_lines.append("Tap a file to move it to Trash, or open a folder.")
+            top.append([B("🗑 Delete this folder and everything in it", callback_data="dtree")])
+        header_lines.append("🗑 Tap a file to move it to Trash, or open a folder.")
 
     if mode in ("store", "browse", "move", "copy", "movefolder"):
-        top.append([B("New folder", callback_data="newf")])
+        top.append([B("➕ New folder", callback_data="newf")])
     if path != "Root":
-        top.append([B("Up", callback_data="up")])
-    top.append([B("Main menu", callback_data="menu")])
+        top.append([B("⬆ Up", callback_data="up")])
+    top.append([B("🏠 Main menu", callback_data="menu")])
 
     kb = InlineKeyboardMarkup(top + rows)
     titles = {
-        "browse": "Browse", "store": "Store", "move": "Move to", "copy": "Copy to",
-        "movefolder": "Move folder to", "rename": "Rename", "delete": "Delete",
+        "browse": "📂 Browse", "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
+        "movefolder": "📁 Move folder to", "rename": "✏️ Rename", "delete": "🗑 Delete",
     }
-    total_files = len(files)
-    count_line = f"{len(folders)} folder(s), {total_files} file(s)"
-    lines = [f"<b>{esc(titles.get(mode, 'Browse'))}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
+    count_line = f"📁 {len(folders)} folder(s) · 📄 {len(files)} file(s)"
+    lines = [f"<b>{esc(titles.get(mode, '📂 Browse'))}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
     lines.extend(esc(x) for x in header_lines)
     if not folders and not files:
         lines.append("<i>This folder is empty.</i>")
@@ -181,27 +173,28 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
 def file_panel(rec: dict) -> tuple[str, InlineKeyboardMarkup]:
     mid = rec["message_id"]
     fav = rec.get("favourite")
-    share = "Active" if rec.get("share_token") else "Off"
+    share = "Active 🔗" if rec.get("share_token") else "Off"
+    icon = file_type_emoji(effective_type(rec))
     lines = [
-        f"<b>{esc(rec['filename'])}</b>",
-        f"Type: {effective_type(rec)}",
-        f"Size: {format_bytes(rec.get('file_size'))}",
+        f"{icon} <b>{esc(rec['filename'])}</b>",
+        "",
+        f"📦 {format_bytes(rec.get('file_size'))}",
     ]
     if rec.get("duration"):
-        lines.append(f"Duration: {format_duration(rec['duration'])}")
+        lines.append(f"⏱ {format_duration(rec['duration'])}")
     lines += [
-        f"Folder: {esc(format_breadcrumb(rec['folder']))}",
-        f"Stored: {esc((rec.get('stored_at') or 'unknown')[:16].replace('T', ' '))}",
-        f"Favourite: {'yes' if fav else 'no'}",
-        f"Share link: {share}",
+        f"📁 {esc(format_breadcrumb(rec['folder']))}",
+        f"🗓 {esc((rec.get('stored_at') or 'unknown')[:16].replace('T', ' '))}",
+        f"{'⭐ Favourite' if fav else '☆ Not marked'}",
+        f"🔗 Share link: {share}",
     ]
     kb = InlineKeyboardMarkup([
-        [B("Retrieve", callback_data=f"get:{mid}"),
-         B("Unfavourite" if fav else "Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
-        [B("Rename", callback_data=f"ren:{mid}"), B("Set type", callback_data=f"typ:{mid}")],
-        [B("Copy", callback_data=f"cpy:{mid}"), B("Move", callback_data=f"mov:{mid}")],
-        [B("Share link", callback_data=f"share:{mid}"), B("Move to Trash", callback_data=f"del:{mid}")],
-        [B("Back", callback_data="back"), B("Main menu", callback_data="menu")],
+        [B("📤 Retrieve", callback_data=f"get:{mid}"),
+         B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
+        [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
+        [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
+        [B("🔗 Share", callback_data=f"share:{mid}"), B("🗑 Move to Trash", callback_data=f"del:{mid}")],
+        [B("◀ Back", callback_data="back"), B("🏠 Menu", callback_data="menu")],
     ])
     return "\n".join(lines), kb
 
@@ -215,17 +208,17 @@ def results_view(title: str, mids_or_recs: list, st: dict, page_key: str = "rp",
     if nav:
         rows.append(nav)
     top = list(extra_top or [])
-    top.append([B("Main menu", callback_data="menu")])
-    text = f"<b>{esc(title)}</b>\n{len(mids_or_recs)} file(s)"
+    top.append([B("🏠 Main menu", callback_data="menu")])
+    text = f"<b>{esc(title)}</b>\n📄 {len(mids_or_recs)} file(s)"
     if not mids_or_recs:
         text += "\n<i>Nothing to show.</i>"
     return text, InlineKeyboardMarkup(top + rows)
 
 
 def stats_text(store) -> str:
-    lines = ["<b>Archive statistics</b>", ""]
+    lines = ["📊 <b>Archive Statistics</b>", ""]
     count, size = store.totals()
-    lines.append(f"Total: <b>{count}</b> file(s), {format_bytes(size)}")
+    lines.append(f"📄 Total: <b>{count}</b> file(s), {format_bytes(size)}")
     paths = sorted(store.all_folder_paths() - {"Root"})
     if not paths:
         lines.append("<i>No folders yet.</i>")
@@ -235,17 +228,17 @@ def stats_text(store) -> str:
         direct = store.direct_file_count(path)
         tree = store.tree_file_count(path)
         suffix = f" ({tree} total)" if tree != direct else ""
-        lines.append(f"{'    ' * depth}{esc(name)}: {direct} file(s){suffix}")
+        lines.append(f"{'    ' * depth}📁 {esc(name)}: {direct} file(s){suffix}")
     root = store.direct_file_count("Root")
     if root:
-        lines.insert(3, f"Root: {root} file(s)")
+        lines.insert(3, f"📂 Root: {root} file(s)")
     return "\n".join(lines)
 
 
 def trash_text(items: list[dict]) -> str:
     if not items:
-        return "<b>Trash</b>\n<i>Trash is empty.</i>"
-    return (f"<b>Trash</b>\n{len(items)} file(s). Items are removed for good after "
+        return "🗑 <b>Trash</b>\n<i>Trash is empty.</i>"
+    return (f"🗑 <b>Trash</b>\n{len(items)} file(s). Items are removed for good after "
             f"{TRASH_DAYS} days.")
 
 
@@ -256,24 +249,24 @@ def trash_markup(items: list[dict], st: dict) -> InlineKeyboardMarkup:
     for rec in chunk:
         mid = rec["message_id"]
         rows.append([B(file_label(rec)[:40], callback_data="noop")])
-        rows.append([B("Restore", callback_data=f"trs:{mid}"), B("Delete now", callback_data=f"trd:{mid}")])
+        rows.append([B("♻️ Restore", callback_data=f"trs:{mid}"), B("🗑 Delete now", callback_data=f"trd:{mid}")])
     nav = nav_row(page, total_pages, prefix="tp")
     if nav:
         rows.append(nav)
     if items:
-        rows.append([B("Empty trash now", callback_data="trempty")])
-    rows.append([B("Main menu", callback_data="menu")])
+        rows.append([B("🗑 Empty trash now", callback_data="trempty")])
+    rows.append([B("🏠 Main menu", callback_data="menu")])
     return InlineKeyboardMarkup(rows)
 
 
 def storage_text(store, path: str) -> tuple[str, InlineKeyboardMarkup]:
     path = normalize_path(path)
     sizes = store.type_sizes(path)
-    lines = [f"<b>Storage</b>: {esc(format_breadcrumb(path))}", ""]
+    lines = [f"📦 <b>Storage</b>: {esc(format_breadcrumb(path))}", ""]
     if sizes:
         for t in sorted(sizes, key=lambda x: -sizes[x]):
             if sizes[t] > 0:
-                lines.append(f"{t}: {format_bytes(sizes[t])}")
+                lines.append(f"{file_type_emoji(t)} {t.capitalize()}: {format_bytes(sizes[t])}")
     else:
         lines.append("<i>No sized files here.</i>")
     rows = []
@@ -283,53 +276,53 @@ def storage_text(store, path: str) -> tuple[str, InlineKeyboardMarkup]:
     )
     if folder_sizes:
         lines.append("")
-        lines.append("<b>Folders</b>")
-        for i, (name, sz) in enumerate(folder_sizes):
-            lines.append(f"{esc(name)}: {format_bytes(sz)}")
-            rows.append([B(f"{name} ({format_bytes(sz)})", callback_data=f"sc:{subs.index(name)}")])
+        lines.append("📁 <b>Folders</b>")
+        for name, sz in folder_sizes:
+            lines.append(f"📁 {esc(name)}: {format_bytes(sz)}")
+            rows.append([B(f"📁 {name} ({format_bytes(sz)})", callback_data=f"sc:{subs.index(name)}")])
     nav = []
     if path != "Root":
-        nav.append(B("Up", callback_data="scup"))
-    nav.append(B("Main menu", callback_data="menu"))
+        nav.append(B("⬆ Up", callback_data="scup"))
+    nav.append(B("🏠 Main menu", callback_data="menu"))
     rows.append(nav)
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
 def type_menu(prefix: str, extra_cb: str | None = None) -> InlineKeyboardMarkup:
     types = ["video", "image", "document", "audio", "archive", "app", "code", "font"]
-    rows = [[B(t.capitalize(), callback_data=f"{prefix}:{t}")] for t in types]
+    rows = [[B(f"{file_type_emoji(t)} {t.capitalize()}", callback_data=f"{prefix}:{t}")] for t in types]
     if extra_cb:
-        rows.append([B("Back", callback_data=extra_cb)])
-    rows.append([B("Main menu", callback_data="menu")])
+        rows.append([B("◀ Back", callback_data=extra_cb)])
+    rows.append([B("🏠 Main menu", callback_data="menu")])
     return InlineKeyboardMarkup(rows)
 
 
 def bytype_menu() -> tuple[str, InlineKeyboardMarkup]:
-    return "<b>Browse by type</b>\nChoose a type.", type_menu("bt")
+    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt")
 
 
 def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
-    names = "\n".join(esc(r["filename"]) for r in recs[:15])
+    names = "\n".join(f"{file_type_emoji(effective_type(r))} {esc(r['filename'])}" for r in recs[:15])
     more = f"\n...and {len(recs) - 15} more" if len(recs) > 15 else ""
-    text = f"<b>{len(recs)} file(s) selected</b>\n{names}{more}"
+    text = f"☑️ <b>{len(recs)} file(s) selected</b>\n\n{names}{more}"
     kb = InlineKeyboardMarkup([
-        [B("Retrieve all", callback_data="mb:get"), B("Favourite", callback_data="mb:fav")],
-        [B("Copy", callback_data="mb:copy"), B("Move", callback_data="mb:move")],
-        [B("Rename pattern", callback_data="mb:ren"), B("Set type", callback_data="mb:type")],
-        [B("Move to Trash", callback_data="mb:del")],
-        [B("Back", callback_data="sel:back"), B("Main menu", callback_data="menu")],
+        [B("📤 Retrieve all", callback_data="mb:get"), B("⭐ Favourite", callback_data="mb:fav")],
+        [B("📋 Copy", callback_data="mb:copy"), B("🔀 Move", callback_data="mb:move")],
+        [B("✏️ Rename pattern", callback_data="mb:ren"), B("🏷 Set type", callback_data="mb:type")],
+        [B("🗑 Move to Trash", callback_data="mb:del")],
+        [B("◀ Back", callback_data="sel:back"), B("🏠 Menu", callback_data="menu")],
     ])
     return text, kb
 
 
 def share_text(rec: dict, link: str) -> str:
-    return (f"<b>Share link for</b> {esc(rec['filename'])}\n\n{esc(link)}\n\n"
+    return (f"🔗 <b>Share link for</b> {esc(rec['filename'])}\n\n{esc(link)}\n\n"
             "Anyone with this link can open the bot and receive this one file. "
             "The link expires after 7 days. Revoke it at any time.")
 
 
 def share_markup(mid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [B("Revoke link", callback_data=f"unshare:{mid}")],
-        [B("Back", callback_data=f"fi:{mid}"), B("Main menu", callback_data="menu")],
+        [B("❌ Revoke link", callback_data=f"unshare:{mid}")],
+        [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Menu", callback_data="menu")],
     ])

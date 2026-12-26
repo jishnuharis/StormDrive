@@ -12,6 +12,7 @@ from config import OWNER_ID, THUMB_DIR
 from media import (
     effective_type,
     fetch_thumbnail_bytes,
+    file_type_emoji,
     format_bytes,
     format_duration,
     render_thumbnail,
@@ -63,13 +64,13 @@ def card_caption(rec: dict) -> str:
     stored = (rec.get("stored_at") or "")[:10]
     if stored:
         parts.append(stored)
-    return f"<b>{esc(rec['filename'])}</b>\n{esc(' | '.join(parts))}"
+    return f"{file_type_emoji(effective_type(rec))} <b>{esc(rec['filename'])}</b>\n{esc(' | '.join(parts))}"
 
 
 def card_keyboard(mid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        B("Open", callback_data=f"fi:{mid}"),
-        B("Retrieve", callback_data=f"get:{mid}"),
+        B("📂 Open", callback_data=f"fi:{mid}"),
+        B("📤 Retrieve", callback_data=f"get:{mid}"),
     ]])
 
 
@@ -108,10 +109,10 @@ async def send_cards_page(bot, chat_id: int, store, st: dict, recs: list[dict]) 
     nav = nav_row(page, total_pages, prefix="cp")
     if nav:
         rows.append(nav)
-    rows.append([B("List view", callback_data="cards:off"), B("Main menu", callback_data="menu")])
+    rows.append([B("📋 List view", callback_data="cards:off"), B("🏠 Main menu", callback_data="menu")])
     footer = await bot.send_message(
         chat_id=chat_id,
-        text=f"Cards, page {page + 1} of {total_pages}. {len(recs)} file(s) in this view.",
+        text=f"🖼 Cards, page {page + 1} of {total_pages}. {len(recs)} file(s) in this view.",
         reply_markup=InlineKeyboardMarkup(rows),
     )
     sent.append(footer.message_id)

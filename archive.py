@@ -100,7 +100,7 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         with open(snap, "rb") as fh:
             await context.bot.send_document(
                 chat_id=OWNER_ID, document=fh, filename=snap.name,
-                caption=f"Daily backup: {count} file(s). Trash purged: {removed}.",
+                caption=f"🗄 Daily backup: {count} file(s). Trash purged: {removed}.",
             )
     except Exception:
         log.exception("daily job failed")
@@ -113,7 +113,7 @@ def register_jobs(app) -> None:
 async def startup_notices(app) -> None:
     if not MAGIC_AVAILABLE:
         try:
-            await app.bot.send_message(OWNER_ID, f"Notice: {MAGIC_WARNING}")
+            await app.bot.send_message(OWNER_ID, f"⚠️ Notice: {MAGIC_WARNING}")
         except Exception:
             pass
 
@@ -129,7 +129,7 @@ async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     with open(snap, "rb") as fh:
         await update.message.reply_document(
             document=fh, filename=snap.name,
-            caption=f"Manual backup: {count} file(s). Reply to this file with /restore to restore it.",
+            caption=f"🗄 Manual backup: {count} file(s). Reply to this file with /restore to restore it.",
         )
 
 
@@ -149,7 +149,7 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if doc.file_size and doc.file_size > 200 * 1024 * 1024:
         await update.message.reply_text("That file is too large to restore.")
         return
-    status = await update.message.reply_text("Downloading and checking the backup...")
+    status = await update.message.reply_text("⏳ Downloading and checking the backup...")
     staging = DATA_DIR / "restore-staging.sqlite"
     try:
         tg_file = await context.bot.get_file(doc.file_id)
@@ -187,7 +187,7 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     context.bot_data["store"] = Store(DB_FILE)
     count, _ = context.bot_data["store"].totals()
     await status.edit_text(
-        f"Restored {count} file(s). The previous database is saved as {pre.name}."
+        f"✅ Restored {count} file(s). The previous database is saved as {pre.name}."
     )
 
 
@@ -264,7 +264,7 @@ async def send_disk_report(message, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     store: Store = context.bot_data["store"]
     png = render_disk_report(disk_data(store))
-    await message.reply_photo(photo=io.BytesIO(png), caption="Disk report")
+    await message.reply_photo(photo=io.BytesIO(png), caption="💾 Disk report")
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +280,7 @@ async def joinme_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text(f"Could not create an invite link: {exc}")
         return
     await update.message.reply_text(
-        f"Single-use invite link for the archive group:\n{link}\n\n"
+        f"🔐 Single-use invite link for the archive group:\n{link}\n\n"
         "After you join, you will be promoted to admin. Anyone else who joins is removed."
     )
     try:
@@ -326,7 +326,7 @@ async def protect_archive_group(update: Update, context: ContextTypes.DEFAULT_TY
         username = f" (@{user.username})" if user.username else ""
         await bot.send_message(
             OWNER_ID,
-            f"Intruder alert: {user.full_name}{username} (ID {user.id}) tried to join the archive group and was removed.",
+            f"🚨 Intruder alert: {user.full_name}{username} (ID {user.id}) tried to join the archive group and was removed.",
         )
     except Exception:
         pass
@@ -344,9 +344,9 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         or (f.get("type") in ("video",) and f.get("duration") is None)
     ]
     if not todo:
-        await update.message.reply_text("Nothing to backfill. Every record already has its details.")
+        await update.message.reply_text("✅ Nothing to backfill. Every record already has its details.")
         return
-    progress = await update.message.reply_text(f"Backfilling {len(todo)} record(s). This may take a while.")
+    progress = await update.message.reply_text(f"⏳ Backfilling {len(todo)} record(s). This may take a while.")
     done = failed = 0
     for rec in todo:
         mid = rec["message_id"]

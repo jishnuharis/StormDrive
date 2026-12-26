@@ -121,7 +121,7 @@ def test_unauthorised_user_is_refused(bot_env):
     q = FakeQuery("m:browse", uid=999)
     run(handlers.on_callback(SimpleNamespace(callback_query=q), ctx))
     assert 42 not in handlers.user_state or handlers.user_state[42]["path"] == "Root"
-    assert q.alerts == ["Unauthorized."]
+    assert q.alerts == ["⛔ Unauthorized."]
 
 
 def test_selection_then_bulk_favourite(bot_env):
