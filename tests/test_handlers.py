@@ -51,6 +51,12 @@ class FakeBot:
         self.calls.append(("copy_message", chat_id, from_chat_id, message_id))
         return self._msg()
 
+    async def forward_message(self, chat_id, from_chat_id, message_id):
+        self.calls.append(("forward_message", chat_id, from_chat_id, message_id))
+        video = SimpleNamespace(file_size=2048, file_unique_id="fwd-u", duration=75,
+                                thumbnail=SimpleNamespace(file_id="thumb-fwd"))
+        return self._msg(video=video, photo=None, document=None, audio=None, voice=None, sticker=None)
+
     async def get_file(self, file_id):
         raise RuntimeError("no network in tests")
 
@@ -258,3 +264,31 @@ def test_duplicate_is_flagged_before_storing(bot_env):
     assert replies and "already in the archive" in replies[0]
     assert st.get("dup") is not None
     assert not any(c[0] == "copy_message" for c in bot.calls)
+
+
+def test_backfill_reads_details_from_forwarded_video(bot_env):
+    import archive
+
+    store = make_store(bot_env)
+    bot = FakeBot()
+    ctx = make_context(store, bot)
+    replies = []
+
+    async def reply_text(text, **kw):
+        replies.append(text)
+        return SimpleNamespace(edit_text=lambda t, **k: _noop(replies, t))
+
+    msg = SimpleNamespace(reply_text=reply_text)
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=42), message=msg)
+    run(archive.backfill_command(update, ctx))
+
+    rec = store.get_file(2)  # clip.mp4 has no thumb_file_id, so it is a backfill candidate
+    assert rec["file_size"] == 2048
+    assert rec["thumb_file_id"] == "thumb-fwd"
+    assert rec["duration"] == 75
+    assert ("forward_message", 42, -1001, 2) in bot.calls
+    assert any(c[0] == "delete_message" for c in bot.calls)  # temporary copy is cleaned up
+
+
+async def _noop(replies, text):
+    replies.append(text)

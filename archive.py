@@ -351,7 +351,9 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     for rec in todo:
         mid = rec["message_id"]
         try:
-            copied = await context.bot.copy_message(
+            # forward_message (unlike copy_message) returns a full Message,
+            # so the media details can be read from it.
+            copied = await context.bot.forward_message(
                 chat_id=OWNER_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid
             )
         except Exception:
@@ -363,7 +365,8 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 media = getattr(copied, attr, None)
                 if media is not None:
                     break
-            photo = copied.photo[-1] if copied.photo else None
+            photos = getattr(copied, "photo", None) or []
+            photo = photos[-1] if photos else None
             changes: dict = {}
             if media is not None:
                 if getattr(media, "file_size", None) is not None:
