@@ -202,31 +202,62 @@ def test_search_scopes_to_folder_and_filters(bot_env):
     assert handlers.st_for(42)["rhere"] == "Root/Work"
 
 
-def test_card_sheet_sends_one_photo_and_edits_it_when_paging(bot_env):
+def _browse_state(path="Root/Work"):
+    return {"mode": "browse", "path": path, "sort": "newest", "page": 0, "cpage": 0,
+            "multi": False, "selected": set(), "card_msgs": [], "children": [], "view_ids": []}
+
+
+def test_browse_sheet_sends_one_photo_and_edits_it_when_paging(bot_env):
     import cards
 
     store = make_store(bot_env)
-    for n in range(13):  # 13 extra files, so the folder spans two sheet pages
+    for n in range(13):  # 15 files in Root/Work, so the folder spans two sheet pages
         store.add_file({"message_id": 100 + n, "filename": f"pic{n}.jpg", "folder": "Root/Work",
                         "type": "image", "stored_at": "2026-12-23T10:00:00+05:30",
                         "file_size": 1, "file_unique_id": f"img{n}"})
     bot = FakeBot()
-    st = {"card_msgs": [], "cpage": 0}
-    recs = store.list_files("Root/Work")
-    run(cards.send_cards_page(bot, 42, store, st, recs))
+    st = _browse_state()
+    run(cards.show_browse(bot, 42, store, st, None))
     kinds = [c[0] for c in bot.calls]
     assert kinds.count("send_photo") == 1
     assert len(st["card_msgs"]) == 1
+    assert len(st["view_ids"]) == 15
 
     st["cpage"] = 1
-    run(cards.send_cards_page(bot, 42, store, st, recs))
+    run(cards.show_browse(bot, 42, store, st, None))
     kinds = [c[0] for c in bot.calls]
     assert kinds.count("send_photo") == 1          # paging never sends a new photo
     assert kinds.count("edit_message_media") == 1
-    assert len(st["card_msgs"]) == 1
-    assert cards.sheet_page(recs, 1)[1:] == (1, 2)
+    assert st["cpage"] == 1
 
 
+def test_browse_from_menu_replaces_old_sheet(bot_env):
+    import cards
+
+    store = make_store(bot_env)
+    bot = FakeBot()
+    st = _browse_state("Root")
+    st["card_msgs"] = [4000]
+    menu_query = SimpleNamespace(message=SimpleNamespace(photo=[], message_id=3999))
+    run(cards.show_browse(bot, 42, store, st, menu_query))
+    kinds = [c[0] for c in bot.calls]
+    assert ("delete_message", 42, 4000) in bot.calls    # old sheet removed
+    assert ("delete_message", 42, 3999) in bot.calls    # menu message removed
+    assert kinds.count("send_photo") == 1
+    assert st["card_msgs"] == [st["card_msgs"][0]] and len(st["card_msgs"]) == 1
+
+
+def test_browse_caption_and_buttons_include_folders_and_controls(bot_env):
+    import cards
+
+    store = make_store(bot_env)
+    st = _browse_state("Root")
+    photo, caption, kb = run(cards.build_browse(FakeBot(), store, st))
+    buttons = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert any(c.startswith("cd:") for c in buttons)        # folder navigation
+    assert "sh:here" in buttons and "sel:on" in buttons      # search and select
+    assert "menu" in buttons
+    assert "Work" in caption or "Root" in caption
 
 def test_store_mode_media_is_saved_in_open_folder(bot_env):
     import handlers

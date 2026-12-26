@@ -1,8 +1,9 @@
-"""Cards view: one contact-sheet photo per page, edited in place when paging.
+"""Browse view: a folder page is one contact-sheet photo with its files numbered.
 
-A page shows up to SHEET_PER_PAGE files as a grid of thumbnails, numbered in
-reading order. The numbered buttons below the image open that file's panel.
-Paging edits the same message, so the chat never fills up with cards.
+The caption lists the page's files, the number buttons open them (or select
+them while multi-select is on), and the folder, sort and control buttons sit
+below. Paging, sorting and folder moves edit the same message, so each place
+has one browser message in the chat.
 """
 
 from __future__ import annotations
@@ -28,15 +29,22 @@ from media import (
     render_thumbnail,
     thumb_cache_path,
 )
-from views import esc
+from paths import child_path, normalize_path
+from views import NEXT_SORT, SORTS, esc
 
 log = logging.getLogger(__name__)
 
 SHEET_COLS = 4
-SHEET_ROWS = 3
-SHEET_PER_PAGE = SHEET_COLS * SHEET_ROWS
+SHEET_PER_PAGE = SHEET_COLS * 3
 BUTTONS_PER_ROW = 6
-NAME_LIMIT = 32
+FOLDER_COLS = 2
+NAME_LIMIT = 28
+FOLDER_LABEL_LIMIT = 24
+CAPTION_LIMIT = 1000
+
+
+def _short(name: str, limit: int = NAME_LIMIT) -> str:
+    return name if len(name) <= limit else name[: limit - 1] + "…"
 
 
 async def _cell_bytes(bot, rec: dict) -> bytes:
@@ -59,38 +67,66 @@ async def _cell_bytes(bot, rec: dict) -> bytes:
     return jpeg
 
 
-def _short(name: str) -> str:
-    return name if len(name) <= NAME_LIMIT else name[: NAME_LIMIT - 1] + "…"
-
-
-def sheet_page(recs: list[dict], page: int) -> tuple[list[dict], int, int]:
-    total_pages = max(1, math.ceil(len(recs) / SHEET_PER_PAGE))
+def sheet_page(items: list, page: int) -> tuple[list, int, int]:
+    total_pages = max(1, math.ceil(len(items) / SHEET_PER_PAGE))
     page = max(0, min(page, total_pages - 1))
-    return recs[page * SHEET_PER_PAGE:(page + 1) * SHEET_PER_PAGE], page, total_pages
+    return items[page * SHEET_PER_PAGE:(page + 1) * SHEET_PER_PAGE], page, total_pages
 
 
-def sheet_caption(chunk: list[dict], page: int, total_pages: int, total_files: int) -> str:
-    lines = [f"🖼 <b>Cards, page {page + 1} of {total_pages}</b> ({total_files} file(s) in this view)"]
+def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
+    multi = bool(st.get("multi"))
+    selected = st.get("selected", set())
+    lines = [f"📂 <b>{esc(path)}</b>"]
+    summary = f"{total_files} file(s)"
+    if total_pages > 1:
+        summary += f", page {page + 1} of {total_pages}"
+    lines.append(f"{esc(summary)} · {esc(SORTS[st['sort']])}")
+    if not chunk:
+        lines.append("No files here yet.")
     for i, rec in enumerate(chunk, start=1):
-        parts = [effective_type(rec), format_bytes(rec.get("file_size"))]
+        mark = ("✅ " if rec["message_id"] in selected else "⬜ ") if multi else ""
+        fav = "⭐ " if rec.get("favourite") else ""
+        parts = [format_bytes(rec.get("file_size"))]
         if rec.get("duration"):
             parts.append(format_duration(rec["duration"]))
-        lines.append(f"{i}. {file_type_emoji(effective_type(rec))} {esc(_short(rec['filename']))} "
+        lines.append(f"{mark}{i}. {fav}{file_type_emoji(effective_type(rec))} {esc(_short(rec['filename']))} "
                      f"<i>({esc(' · '.join(p for p in parts if p))})</i>")
-    lines.append("Tap a number to open that file.")
-    return "\n".join(lines)
+    lines.append("Tap numbers to select, then press Done." if multi else "Tap a number to open a file.")
+    text = "\n".join(lines)
+    while len(text) > CAPTION_LIMIT and len(lines) > 2:
+        lines.pop(-2)
+        text = "\n".join(lines)
+    return text
 
 
-def sheet_keyboard(chunk: list[dict], page: int, total_pages: int) -> InlineKeyboardMarkup:
+def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
+              page: int, total_pages: int, st: dict) -> InlineKeyboardMarkup:
+    multi = bool(st.get("multi"))
+    selected = st.get("selected", set())
     rows: list[list[B]] = []
+
+    folder_buttons = []
+    for idx, name in enumerate(folders):
+        count = store.tree_file_count(child_path(path, name))
+        folder_buttons.append(B(f"📁 {_short(name, FOLDER_LABEL_LIMIT)} ({count})", callback_data=f"cd:{idx}"))
+    for i in range(0, len(folder_buttons), FOLDER_COLS):
+        rows.append(folder_buttons[i:i + FOLDER_COLS])
+
     number_row: list[B] = []
     for i, rec in enumerate(chunk, start=1):
-        number_row.append(B(str(i), callback_data=f"fi:{rec['message_id']}"))
+        mid = rec["message_id"]
+        if multi:
+            label = f"✅ {i}" if mid in selected else str(i)
+            button = B(label, callback_data=f"sel:{mid}")
+        else:
+            button = B(str(i), callback_data=f"fi:{mid}")
+        number_row.append(button)
         if len(number_row) == BUTTONS_PER_ROW:
             rows.append(number_row)
             number_row = []
     if number_row:
         rows.append(number_row)
+
     if total_pages > 1:
         nav = []
         if page > 0:
@@ -99,8 +135,46 @@ def sheet_keyboard(chunk: list[dict], page: int, total_pages: int) -> InlineKeyb
         if page < total_pages - 1:
             nav.append(B("▶", callback_data=f"cp:{page + 1}"))
         rows.append(nav)
-    rows.append([B("📋 List view", callback_data="cards:off"), B("🏠 Main menu", callback_data="menu")])
+
+    if multi:
+        rows.append([B(f"✅ Done ({len(selected)} selected)", callback_data="sel:done"),
+                     B("✖ Exit select", callback_data="sel:off")])
+    else:
+        rows.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
+                     B("☑️ Select", callback_data="sel:on")])
+        second = [B("🔍 Search here", callback_data="sh:here")]
+        if path != "Root":
+            second.append(B("⚙️ Folder options", callback_data="finfo"))
+        rows.append(second)
+
+    bottom = []
+    if path != "Root":
+        bottom.append(B("⬆️ Up", callback_data="up"))
+    bottom.append(B("🏠 Main menu", callback_data="menu"))
+    rows.append(bottom)
     return InlineKeyboardMarkup(rows)
+
+
+async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboardMarkup]:
+    """Build the photo, caption and keyboard for the current folder and page.
+
+    Also refreshes ``st['children']`` (folder order, used by ``cd:``) and
+    ``st['view_ids']`` so the other handlers see the same ordering.
+    """
+    path = normalize_path(st["path"])
+    folders = store.list_subfolders(path)
+    files = store.list_files(path, sort=st["sort"])
+    files = [f for f in files if f.get("favourite")] + [f for f in files if not f.get("favourite")]
+    st["children"] = folders
+    st["view_ids"] = [f["message_id"] for f in files]
+
+    chunk, page, total_pages = sheet_page(files, st.get("cpage", 0))
+    st["cpage"] = page
+    thumbs = await asyncio.gather(*(_cell_bytes(bot, rec) for rec in chunk))
+    photo = render_contact_sheet(list(thumbs), SHEET_COLS)
+    caption = _caption(path, chunk, page, total_pages, len(files), st)
+    keyboard = _keyboard(store, path, folders, chunk, page, total_pages, st)
+    return photo, caption, keyboard
 
 
 async def clear_cards(bot, chat_id: int, st: dict) -> None:
@@ -112,34 +186,20 @@ async def clear_cards(bot, chat_id: int, st: dict) -> None:
     st["card_msgs"] = []
 
 
-async def send_cards_page(bot, chat_id: int, store, st: dict, recs: list[dict]) -> None:
-    """Show the current page as one contact-sheet photo.
+async def show_browse(bot, chat_id: int, store, st: dict, query=None) -> None:
+    """Show the browse view as one photo message.
 
-    The first call sends the photo. Later calls (paging, or a refresh) edit that
-    same message. If the message was removed or turned into text, it is sent again.
+    When ``query`` is None, or it came from the existing sheet, the sheet is
+    edited in place. From any other message (for example the main menu), the
+    old sheet and that message are removed and a fresh sheet is sent below.
     """
-    if not recs:
-        await clear_cards(bot, chat_id, st)
-        msg = await bot.send_message(
-            chat_id=chat_id, text="🖼 No files to show in cards view here.",
-            reply_markup=InlineKeyboardMarkup([[B("📋 List view", callback_data="cards:off"),
-                                                B("🏠 Main menu", callback_data="menu")]]),
-        )
-        st["card_msgs"] = [msg.message_id]
-        return
-
-    chunk, page, total_pages = sheet_page(recs, st.get("cpage", 0))
-    st["cpage"] = page
-    thumbs = await asyncio.gather(*(_cell_bytes(bot, rec) for rec in chunk))
-    photo = render_contact_sheet(list(thumbs), SHEET_COLS)
-    caption = sheet_caption(chunk, page, total_pages, len(recs))
-    keyboard = sheet_keyboard(chunk, page, total_pages)
-
-    existing = st.get("card_msgs") or []
-    if existing:
+    photo, caption, keyboard = await build_browse(bot, store, st)
+    sheet_id = (st.get("card_msgs") or [None])[0]
+    on_sheet = query is None or bool(getattr(query.message, "photo", None))
+    if sheet_id is not None and on_sheet:
         try:
             await bot.edit_message_media(
-                chat_id=chat_id, message_id=existing[0],
+                chat_id=chat_id, message_id=sheet_id,
                 media=InputMediaPhoto(media=io.BytesIO(photo), caption=caption, parse_mode="HTML"),
                 reply_markup=keyboard,
             )
@@ -150,8 +210,13 @@ async def send_cards_page(bot, chat_id: int, store, st: dict, recs: list[dict]) 
             log.info("sheet could not be edited, sending a new one: %s", exc)
         except Exception:
             log.exception("sheet edit failed, sending a new one")
-        await clear_cards(bot, chat_id, st)
 
+    await clear_cards(bot, chat_id, st)
+    if query is not None and getattr(query, "message", None) is not None:
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=query.message.message_id)
+        except Exception:
+            pass
     msg = await bot.send_photo(
         chat_id=chat_id, photo=io.BytesIO(photo), caption=caption,
         parse_mode="HTML", reply_markup=keyboard,

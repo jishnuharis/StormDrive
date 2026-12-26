@@ -13,7 +13,7 @@ from telegram.ext import ContextTypes
 
 import views
 from archive import disk_command, send_disk_report
-from cards import clear_cards, send_cards_page
+from cards import clear_cards, show_browse
 from config import ARCHIVE_CHAT_ID, IST, OWNER_ID, RECENT_N
 from media import (
     classify_by_extension,
@@ -33,7 +33,7 @@ user_state: dict[int, dict] = {}
 def fresh_state() -> dict:
     return {
         "mode": "browse", "path": "Root", "page": 0, "cpage": 0, "sort": "newest",
-        "multi": False, "selected": set(), "cards": False, "card_msgs": [],
+        "multi": False, "selected": set(), "card_msgs": [],
         "children": [], "view_ids": [], "src_ids": [], "src_folder": None,
         "pending": None, "pending_data": None, "dup": None,
         "results": [], "rtitle": "", "rextra": None, "rpage": 0,
@@ -67,24 +67,14 @@ async def render(ctx, query, chat_id: int, text: str, kb: InlineKeyboardMarkup) 
     await ctx.bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
 
 
-def _ordered_files(store: Store, st: dict) -> list[dict]:
-    files = store.list_files(normalize_path(st["path"]), sort=st["sort"])
-    return [f for f in files if f.get("favourite")] + [f for f in files if not f.get("favourite")]
-
-
 async def show_listing(ctx, query, chat_id: int, st: dict) -> None:
     store: Store = ctx.bot_data["store"]
+    if st["mode"] == "browse":
+        await show_browse(ctx.bot, chat_id, store, st, query)
+        return
+    await clear_cards(ctx.bot, chat_id, st)
     text, kb = views.listing(store, st)
-    if st["mode"] == "browse" and st.get("cards"):
-        rows = [[B("List view", callback_data="cards:off")]]
-        if normalize_path(st["path"]) != "Root":
-            rows.append([B("Up", callback_data="up")])
-        rows.append([B("Main menu", callback_data="menu")])
-        await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows))
-        await send_cards_page(ctx.bot, chat_id, store, st, _ordered_files(store, st))
-    else:
-        await clear_cards(ctx.bot, chat_id, st)
-        await render(ctx, query, chat_id, text, kb)
+    await render(ctx, query, chat_id, text, kb)
 
 
 async def show_results(ctx, query, chat_id: int, st: dict) -> None:
@@ -277,16 +267,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     if data.startswith("cp:"):
         st["cpage"] = int(data[3:])
-        recs = _ordered_files(store, st)
-        await send_cards_page(context.bot, chat_id, store, st, recs)
+        await show_listing(context, query, chat_id, st)
         return
     if data.startswith("sort:"):
         st.update(sort=data[5:], page=0, cpage=0)
-        await show_listing(context, query, chat_id, st)
-        return
-    if data in ("cards:on", "cards:off"):
-        st["cards"] = data == "cards:on"
-        st["cpage"] = 0
         await show_listing(context, query, chat_id, st)
         return
     if data == "back":
@@ -380,7 +364,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if rec is None:
             return
         st.update(mode="copy" if data.startswith("cpy:") else "move", src_ids=[mid],
-                  path=normalize_path(rec["folder"]), page=0, cards=False, multi=False)
+                  path=normalize_path(rec["folder"]), page=0, multi=False)
         await show_listing(context, query, chat_id, st)
         return
     if data == "act:here":
@@ -405,7 +389,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                      InlineKeyboardMarkup([[B("Cancel", callback_data="back")]]))
         return
     if data == "mvf":
-        st.update(mode="movefolder", src_folder=normalize_path(st["path"]), path="Root", page=0, cards=False)
+        st.update(mode="movefolder", src_folder=normalize_path(st["path"]), path="Root", page=0)
         await show_listing(context, query, chat_id, st)
         return
     if data == "dtree":
@@ -516,11 +500,11 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
     store: Store = ctx.bot_data["store"]
     if key in ("browse", "store", "rename", "delete"):
         st.update(mode=key, path="Root", page=0, cpage=0, multi=False, selected=set(),
-                  cards=False, src_ids=[], pending=None, ret="list")
+                  src_ids=[], pending=None, ret="list")
         await show_listing(ctx, query, chat_id, st)
     elif key == "inbox":
         store.create_folder(INBOX)
-        st.update(mode="browse", path=INBOX, page=0, cpage=0, multi=False, selected=set(), cards=False)
+        st.update(mode="browse", path=INBOX, page=0, cpage=0, multi=False, selected=set())
         await show_listing(ctx, query, chat_id, st)
     elif key == "recent":
         st.update(results=store.recent(RECENT_N), rtitle="Recent files", rextra=None, rpage=0, ret="results")
@@ -579,7 +563,7 @@ async def _rerun_search(ctx, query, chat_id, st) -> None:
 async def _selection(ctx, query, chat_id, st, key) -> None:
     store: Store = ctx.bot_data["store"]
     if key == "on":
-        st.update(multi=True, selected=set(), cards=False, page=0)
+        st.update(multi=True, selected=set(), page=0)
         await show_listing(ctx, query, chat_id, st)
     elif key == "off":
         st.update(multi=False, selected=set())
@@ -621,7 +605,7 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
             store.update_file(mid, favourite=True)
         await query.answer("⭐ Marked as favourites.")
     elif key in ("copy", "move"):
-        st.update(mode=key, src_ids=ids, path="Root", page=0, cards=False, multi=False)
+        st.update(mode=key, src_ids=ids, path="Root", page=0, multi=False)
         st["selected"] = set()
         await show_listing(ctx, query, chat_id, st)
         return

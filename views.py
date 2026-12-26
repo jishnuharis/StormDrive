@@ -121,17 +121,7 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
 
     top: list[list[B]] = []
     header_lines = []
-    if mode == "browse":
-        if st.get("multi"):
-            top.append([B(f"✅ Done ({len(selected)} selected)", callback_data="sel:done"),
-                        B("✖ Exit select", callback_data="sel:off")])
-        else:
-            top.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
-                        B("☑️ Select", callback_data="sel:on")])
-            top.append([B("🖼 Cards", callback_data="cards:on"), B("🔍 Search here", callback_data="sh:here")])
-            if path != "Root":
-                top.append([B("⚙️ Folder options", callback_data="finfo")])
-    elif mode == "store":
+    if mode == "store":
         top.append([B("📥 Store files here", callback_data="stoh")])
         header_lines.append("📨 Send files now. Captions become the file names.")
     elif mode == "move":
