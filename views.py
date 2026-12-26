@@ -93,21 +93,15 @@ def more_menu() -> InlineKeyboardMarkup:
 def home_text(store) -> str:
     count, size = store.totals()
     folders = len(store.all_folder_paths()) - 1
-    now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p")
     return (
         "📦 <b>Archive Vault</b>\n\n"
         f"📄 Files: <b>{count:,}</b>\n"
         f"📁 Folders: <b>{max(folders, 0):,}</b>\n"
-        f"💾 Stored: <b>{format_bytes(size)}</b>\n\n"
-        "📂 One place for everything you want to keep.\n"
-        "🔐 Private Vault\n\n"
-        f"🕐 {now} IST\n\n"
-        "Choose an action:"
+        f"💾 Stored: <b>{format_bytes(size)}</b>"
     )
 
-
 def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
-    """Folder listing for browse, store, move, copy, rename, delete and select modes."""
+    """Folder list for store, move, copy and move-folder. Browse is the photo view in cards.py."""
     path = normalize_path(st["path"])
     mode = st["mode"]
     folders = store.list_subfolders(path)
@@ -121,26 +115,13 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     st["page"] = page
 
     rows: list[list[B]] = []
-    selected = st.get("selected", set())
-    multi = mode == "browse" and st.get("multi")
     for kind, item in chunk:
         if kind == "folder":
             idx = folders.index(item)
             count = store.tree_file_count(normalize_path(f"{path}/{item}"))
             rows.append([B(f"📁 {item} ({count})", callback_data=f"cd:{idx}")])
-        else:
-            rec = item
-            mid = rec["message_id"]
-            if multi:
-                rows.append([B(file_label(rec, True, mid in selected), callback_data=f"sel:{mid}")])
-            elif mode == "browse":
-                rows.append([B(file_label(rec), callback_data=f"fi:{mid}")])
-            elif mode == "rename":
-                rows.append([B(file_label(rec), callback_data=f"ren:{mid}")])
-            elif mode == "delete":
-                rows.append([B(file_label(rec), callback_data=f"del:{mid}")])
-            else:  # store / move / copy / movefolder show files without acting on them
-                rows.append([B(file_label(rec), callback_data="noop")])
+        else:  # files are shown for context only
+            rows.append([B(file_label(item), callback_data="noop")])
 
     nav = nav_row(page, total_pages)
     if nav:
@@ -159,33 +140,23 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
         src = st.get("src_folder", "")
         if path != normalize_path(src) and not path.startswith(normalize_path(src) + "/"):
             top.append([B("📁 Move folder here", callback_data="act:here")])
-    elif mode == "rename":
-        if path != "Root":
-            top.append([B("✏️ Rename this folder", callback_data="rdir")])
-        header_lines.append("✏️ Tap a file to rename it, or open a folder.")
-    elif mode == "delete":
-        if path != "Root":
-            top.append([B("🗑 Delete this folder and everything in it", callback_data="dtree")])
-        header_lines.append("🗑 Tap a file to move it to Trash, or open a folder.")
-
     if mode in ("store", "move", "copy"):
         st["recents"] = [p for p in store.recent_folders() if p != path]
         for i, p in enumerate(st["recents"]):
             top.append([B(f"🕘 {format_breadcrumb(p)}"[:60], callback_data=f"rf:{i}")])
 
-    if mode in ("store", "browse", "move", "copy", "movefolder"):
-        top.append([B("➕ New folder", callback_data="newf")])
+    top.append([B("➕ New folder", callback_data="newf")])
     bottom = [B("🏠 Main menu", callback_data="menu")]
     if path != "Root":
         bottom.insert(0, B("⬆️ Up", callback_data="up"))
 
     kb = InlineKeyboardMarkup(undo_rows(st) + rows + top + [bottom])
     titles = {
-        "browse": "📂 Browse", "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
-        "movefolder": "📁 Move folder to", "rename": "✏️ Rename", "delete": "🗑 Delete",
+        "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
+        "movefolder": "📁 Move folder to",
     }
     count_line = f"📁 {len(folders)} folder(s) · 📄 {len(files)} file(s)"
-    lines = [f"<b>{esc(titles.get(mode, '📂 Browse'))}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
+    lines = [f"<b>{esc(titles[mode])}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
     lines.extend(esc(x) for x in header_lines)
     if not folders and not files:
         lines.append("<i>This folder is empty.</i>")

@@ -456,7 +456,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if _trash_one(store, mid):
             st["undo"] = {"ids": [mid], "folders": []}
             await query.answer("🗑 Moved to Trash.")
-        if st["mode"] == "browse" and st.get("ret") == "results":
+        if st.get("ret") == "results":
             await show_results(context, query, chat_id, st)
         else:
             await show_listing(context, query, chat_id, st)
@@ -713,8 +713,6 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         await show_storage(context, query, chat_id, st)
         return
 
-    if data.startswith("bd:"):  # reserved for future buttons
-        return
     log.warning("unhandled callback: %s", data)
 
 
