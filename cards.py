@@ -92,6 +92,19 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
     selected = st.get("selected", set())
     rows: list[list[B]] = undo_rows(st)
 
+    if st.get("more") and not multi:
+        rows = [
+            [B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
+             B("☑️ Select", callback_data="sel:on")],
+            [B("🔍 Search here", callback_data="sh:here")],
+        ]
+        if chunk:
+            rows[1].append(B(f"📤 Get this page ({len(chunk)})", callback_data="pgget"))
+        if path != "Root":
+            rows.append([B("⚙️ Folder options", callback_data="finfo")])
+        rows.append([B("◀ Back", callback_data="less"), B("🏠 Main menu", callback_data="menu")])
+        return InlineKeyboardMarkup(rows)
+
     folder_buttons = []
     for idx, name in enumerate(folders):
         count = store.tree_file_count(child_path(path, name))
@@ -115,19 +128,11 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
                      B("✖ Exit select", callback_data="sel:off")])
         if chunk:
             rows.append([B("🔲 Select / clear page", callback_data="sel:all")])
-    else:
-        rows.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
-                     B("☑️ Select", callback_data="sel:on")])
-        if chunk:
-            rows.append([B(f"📤 Get this page ({len(chunk)})", callback_data="pgget")])
-        second = [B("🔍 Search here", callback_data="sh:here")]
-        if path != "Root":
-            second.append(B("⚙️ Folder options", callback_data="finfo"))
-        rows.append(second)
-
     bottom = []
     if path != "Root":
         bottom.append(B("⬆️ Up", callback_data="up"))
+    if not multi:
+        bottom.append(B("⋯ More", callback_data="more"))
     bottom.append(B("🏠 Main menu", callback_data="menu"))
     rows.append(bottom)
     return InlineKeyboardMarkup(rows)

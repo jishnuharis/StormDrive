@@ -255,7 +255,11 @@ def test_browse_caption_and_buttons_include_folders_and_controls(bot_env):
     photo, caption, kb = run(cards.build_browse(FakeBot(), store, st))
     buttons = [b.callback_data for row in kb.inline_keyboard for b in row]
     assert any(c.startswith("cd:") for c in buttons)        # folder navigation
-    assert "sh:here" in buttons and "sel:on" in buttons      # search and select
+    assert "more" in buttons
+    st["more"] = True
+    kb = run(cards.build_browse(FakeBot(), store, st))[2]
+    extra = [b.callback_data for row in kb.inline_keyboard for b in row]
+    assert "sh:here" in extra and "sel:on" in extra          # search and select
     assert "menu" in buttons
     assert "Work" in caption or "Root" in caption
 

@@ -96,7 +96,8 @@ The database and its backups live in `/data`.
 - **Store.** Open Store from the menu, navigate to a folder, then send files. The caption becomes the file name. Without a caption, the original file name is used, including its extension.
 - **Inbox.** Any file sent outside Store mode is saved to `Root/Inbox`.
 - **Browse.** A folder shows a thumbnail sheet, twelve files per page, with one button per file in the same order. Tap a file to open it, use Previous and Next to step through files, or Get this page to receive them all.
-- **Select.** Tap Select, pick files, then Done for bulk actions.
+- **More.** Less common actions sit behind ⋯ More on the main menu, in Browse and on a file.
+- **Select.** In Browse tap ⋯ More, then Select, pick files, then Done for bulk actions.
 - **Share.** Open a file (or Folder options) and tap Share. Pick 1 hour, 1 day, 7 days or one-time. You can revoke the link from the same screen. A folder link includes its subfolders.
 - **Trash.** Deleting a file or folder moves it to Trash. Restore it from Trash, or delete it for good. Items in Trash older than 30 days are removed by the daily job.
 

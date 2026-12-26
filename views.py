@@ -75,13 +75,18 @@ def main_menu(pins: list[str] | None = None) -> InlineKeyboardMarkup:
     pin_rows = [pinned[i:i + 2] for i in range(0, len(pinned), 2)]
     return InlineKeyboardMarkup(pin_rows + [
         [B("📂 Browse", callback_data="m:browse"), B("📥 Store", callback_data="m:store")],
+        [B("🔍 Search", callback_data="m:search"), B("⋯ More", callback_data="m:more")],
+    ])
+
+
+def more_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
         [B("📋 Recent", callback_data="m:recent"), B("⭐ Favourites", callback_data="m:favs")],
-        [B("🔍 Search", callback_data="m:search"), B("🗂 By type", callback_data="m:bytype")],
-        [B("✏️ Rename", callback_data="m:rename"), B("🗑 Delete", callback_data="m:delete")],
+        [B("🗂 By type", callback_data="m:bytype"), B("🔖 Tags", callback_data="m:tags")],
         [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
         [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
-        [B("🔖 Tags", callback_data="m:tags"), B("🧹 Duplicates", callback_data="m:dupes")],
-        [B("💾 Disk report", callback_data="m:disk")],
+        [B("🧹 Duplicates", callback_data="m:dupes"), B("💾 Disk report", callback_data="m:disk")],
+        [B("◀ Back", callback_data="menu")],
     ])
 
 
@@ -187,7 +192,7 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     return "\n".join(lines), kb
 
 
-def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, InlineKeyboardMarkup]:
+def file_panel(rec: dict, siblings: list[int] | None = None, more: bool = False) -> tuple[str, InlineKeyboardMarkup]:
     mid = rec["message_id"]
     fav = rec.get("favourite")
     expires = rec.get("share_expires_at")
@@ -219,16 +224,22 @@ def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, Inlin
         lines.append("🔖 " + esc(" ".join(f"#{t}" for t in rec["tags"].split(","))))
     if rec.get("note"):
         lines.append(f"📝 {esc(rec['note'])}")
-    kb = InlineKeyboardMarkup(([step] if step else []) + [
-        [B("📤 Retrieve", callback_data=f"get:{mid}"),
-         B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
-        [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
-        [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
-        [B("🔖 Tags", callback_data=f"tag:{mid}"), B("📝 Note", callback_data=f"note:{mid}")],
-        [B("📂 Open folder", callback_data=f"of:{mid}"), B("🔗 Share", callback_data=f"share:{mid}")],
-        [B("🗑 Move to Trash", callback_data=f"del:{mid}")],
-        [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
-    ])
+    if more:
+        rows = [
+            [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
+            [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
+            [B("🔖 Tags", callback_data=f"tag:{mid}"), B("📝 Note", callback_data=f"note:{mid}")],
+            [B("📂 Open folder", callback_data=f"of:{mid}"), B("🗑 Move to Trash", callback_data=f"del:{mid}")],
+            [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Main menu", callback_data="menu")],
+        ]
+    else:
+        rows = ([step] if step else []) + [
+            [B("📤 Retrieve", callback_data=f"get:{mid}"),
+             B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
+            [B("🔗 Share", callback_data=f"share:{mid}"), B("⋯ More", callback_data=f"fm:{mid}")],
+            [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
+        ]
+    kb = InlineKeyboardMarkup(rows)
     return "\n".join(lines), kb
 
 
@@ -333,7 +344,7 @@ def type_menu(prefix: str, extra_cb: str | None = None) -> InlineKeyboardMarkup:
 
 
 def bytype_menu() -> tuple[str, InlineKeyboardMarkup]:
-    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt", extra_cb="menu")
+    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt", extra_cb="m:more")
 
 
 def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
