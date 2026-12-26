@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +34,12 @@ INBOX = "Root/Inbox"
 user_state: dict[int, dict] = {}
 dup_queue: dict[int, dict] = {}  # outlives menu resets, so queued files are not lost
 BATCH_GAP = 15  # seconds of quiet before uploads start a new summary
+STATUS_EVERY = 3  # seconds between progress edits
+COPY_ATTEMPTS = 20  # flood-limit waits allowed per file
+
+upload_queue: deque = deque()  # (msg, folder, force); lost if the bot restarts
+upload_run: dict | None = None
+upload_task: asyncio.Task | None = None
 
 
 def fresh_state() -> dict:
@@ -44,7 +51,7 @@ def fresh_state() -> dict:
         "results": [], "rtitle": "", "rextra": None, "rpage": 0,
         "rq": "", "rdays": 0, "rhere": None,
         "ret": "list", "storage": "Root", "schildren": [], "tpage": 0,
-        "undo": None, "recents": [], "tags": [], "batch": None,
+        "undo": None, "recents": [], "tags": [], "prompt_ids": [],
     }
 
 
@@ -61,16 +68,40 @@ def owner_only(update: Update) -> bool:
 # Rendering helpers
 # ---------------------------------------------------------------------------
 
-async def render(ctx, query, chat_id: int, text: str, kb: InlineKeyboardMarkup) -> None:
+async def render(ctx, query, chat_id: int, text: str, kb: InlineKeyboardMarkup) -> int | None:
+    """Show a screen and return the ID of the message that holds it."""
     if query is not None:
         try:
             await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
-            return
+            return getattr(query.message, "message_id", None)
         except BadRequest as exc:
             if "not modified" in str(exc).lower():
-                return
+                return getattr(query.message, "message_id", None)
             log.warning("edit failed, sending a new message: %s", exc)
-    await ctx.bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
+    msg = await ctx.bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
+    return getattr(msg, "message_id", None)
+
+
+async def send_prompt(ctx, query, chat_id: int, st: dict, text: str, kb: InlineKeyboardMarkup) -> None:
+    """Show a text prompt and remember it, so it can be removed once answered."""
+    st["prompt_ids"] = [await render(ctx, query, chat_id, text, kb)]
+
+
+def _remember(st: dict, *messages) -> None:
+    st.setdefault("prompt_ids", []).extend(getattr(m, "message_id", None) for m in messages)
+
+
+async def clear_prompt(ctx, chat_id: int, st: dict, reply) -> None:
+    """Delete the prompt, any error replies and the owner's answer."""
+    _remember(st, reply)
+    for mid in st.get("prompt_ids", []):
+        if mid is None:
+            continue
+        try:
+            await ctx.bot.delete_message(chat_id=chat_id, message_id=mid)
+        except Exception:
+            log.info("could not delete prompt message %s", mid)
+    st["prompt_ids"] = []
 
 
 async def show_listing(ctx, query, chat_id: int, st: dict) -> None:
@@ -206,6 +237,7 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     st["pending"] = None
     st["pending_data"] = None
     dup_queue.pop(update.effective_user.id, None)
+    upload_queue.clear()
     await update.message.reply_text("❌ Cancelled.",
                                     reply_markup=views.main_menu(context.bot_data["store"].pins()))
 
@@ -258,7 +290,8 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     st = st_for(update.effective_user.id)
     st.update(pending="search", pending_data=None, rhere=None)
-    await update.message.reply_text("🔍 Type part of a file name to search.")
+    st["prompt_ids"] = []
+    _remember(st, await update.message.reply_text("🔍 Type part of a file name to search."))
 
 
 async def trash_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -440,7 +473,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if rec is None:
             return
         st.update(pending="rename_file", pending_data=mid)
-        await render(context, query, chat_id,
+        await send_prompt(context, query, chat_id, st,
                      f"Send the new name for <b>{views.esc(rec['filename'])}</b>.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
         return
@@ -471,7 +504,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data == "newf":
         st.update(pending="new_folder", pending_data=None)
-        await render(context, query, chat_id,
+        await send_prompt(context, query, chat_id, st,
                      f"Send the new folder name. It will be created in {views.esc(normalize_path(st['path']))}.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
@@ -481,7 +514,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
             await query.answer("⚠️ The top folder cannot be renamed.", show_alert=True)
             return
         st.update(pending="rename_folder", pending_data=path)
-        await render(context, query, chat_id, "Send the new name for this folder.",
+        await send_prompt(context, query, chat_id, st, "Send the new name for this folder.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
     if data == "mvf":
@@ -598,7 +631,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         st.update(pending=f"set_{kind}", pending_data=int(mid))
         ask = ("🔖 Send tags separated by commas, for example college, receipts."
                if kind == "tag" else "📝 Send a note for this file.")
-        await render(context, query, chat_id, f"{ask}\nSend - to clear.",
+        await send_prompt(context, query, chat_id, st, f"{ask}\nSend - to clear.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
         return
     if data.startswith("tg:"):
@@ -682,7 +715,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data == "sh:here":
         st.update(pending="search", pending_data=normalize_path(st["path"]))
-        await render(context, query, chat_id,
+        await send_prompt(context, query, chat_id, st,
                      f"Type part of a file name to search in {views.esc(normalize_path(st['path']))}.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
@@ -729,7 +762,7 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
         await show_results(ctx, query, chat_id, st)
     elif key == "search":
         st.update(pending="search", pending_data=None, rhere=None)
-        await render(ctx, query, chat_id, "🔍 Type part of a file name to search.",
+        await send_prompt(ctx, query, chat_id, st, "🔍 Type part of a file name to search.",
                      InlineKeyboardMarkup(views.back_menu_rows()))
     elif key == "bytype":
         text, kb = views.bytype_menu()
@@ -860,12 +893,12 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await query.answer(f"🗑 Moved {len(ids)} file(s) to Trash.")
     elif key == "tag":
         st.update(pending="bulk_tag", pending_data=ids)
-        await render(ctx, query, chat_id, "🔖 Send tags to add, separated by commas.",
+        await send_prompt(ctx, query, chat_id, st, "🔖 Send tags to add, separated by commas.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data="sel:back")]]))
         return
     elif key == "ren":
         st.update(pending="bulk_rename", pending_data=ids)
-        await render(ctx, query, chat_id,
+        await send_prompt(ctx, query, chat_id, st,
                      "Send a pattern for the new names. Use {n} for the number, "
                      "for example Trip {n}. Extensions are kept.",
                      InlineKeyboardMarkup([[B("❌ Cancel", callback_data="sel:back")]]))
@@ -925,13 +958,15 @@ async def _duplicate_choice(ctx, query, chat_id, st, key) -> None:
         await render(ctx, query, chat_id, "⚠️ Nothing is waiting.", InlineKeyboardMarkup(views.back_menu_rows()))
         return
     if key == "skip":
+        if upload_run is not None:
+            upload_run["total"] -= upload_run["dups"]
+            upload_run["dups"] = 0
         await render(ctx, query, chat_id, f"⏭ Skipped {len(queue['items'])} file(s).",
                      InlineKeyboardMarkup(views.back_menu_rows()))
         return
-    st["batch"] = None
     for item in queue["items"]:
-        await store_media(ctx, item["msg"], item["folder"], force=True)
-    await render(ctx, query, chat_id, f"✅ Stored {len(queue['items'])} duplicate(s).",
+        enqueue_upload(ctx, item["msg"], item["folder"], force=True)
+    await render(ctx, query, chat_id, f"📥 Storing {len(queue['items'])} duplicate(s)…",
                  InlineKeyboardMarkup(views.back_menu_rows()))
 
 
@@ -984,15 +1019,17 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("💬 Send some text, or /cancel.")
         return
     if len(text) > 200:
-        await update.message.reply_text("⚠️ That is too long (max 200 characters).")
+        _remember(st, update.message, await update.message.reply_text("⚠️ That is too long (max 200 characters)."))
         return
 
     if pending == "new_folder":
         if "/" in text:
-            await update.message.reply_text("⚠️ Folder names cannot contain '/'.")
+            _remember(st, update.message, await update.message.reply_text("⚠️ Folder names cannot contain '/'."))
             return
         new_path = child_path(st["path"], text)
         store.create_folder(new_path)
+        await clear_prompt(context, chat_id, st, update.message)
+        await clear_cards(context.bot, chat_id, st)
         st.update(path=new_path, page=0, cpage=0, pending=None)
         await show_listing(context, None, chat_id, st)
         return
@@ -1003,6 +1040,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         suffix = Path(old["filename"]).suffix if old else ""
         if suffix and classify_by_extension(text) == "other" and not text.lower().endswith(suffix.lower()):
             text += suffix
+        await clear_prompt(context, chat_id, st, update.message)
         if store.update_file(mid, filename=text):
             await update.message.reply_text(f"✅ Renamed to {text}.")
         st.update(pending=None, pending_data=None)
@@ -1011,6 +1049,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if pending in ("set_tag", "set_note"):
         mid = st.get("pending_data")
+        await clear_prompt(context, chat_id, st, update.message)
         value = "" if text == "-" else text
         if pending == "set_tag":
             store.set_tags(mid, value.split(","))
@@ -1021,6 +1060,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if pending == "bulk_tag":
+        await clear_prompt(context, chat_id, st, update.message)
+        await clear_cards(context.bot, chat_id, st)
         ids = st.get("pending_data") or []
         for mid in ids:
             rec = store.get_file(mid)
@@ -1034,19 +1075,22 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if pending == "rename_folder":
         old = st.get("pending_data")
         if "/" in text:
-            await update.message.reply_text("⚠️ Folder names cannot contain '/'.")
+            _remember(st, update.message, await update.message.reply_text("⚠️ Folder names cannot contain '/'."))
             return
         new_path = child_path(parent_path(old), text)
         try:
             store.rename_folder(old, new_path)
         except ValueError as exc:
-            await update.message.reply_text(str(exc))
+            _remember(st, update.message, await update.message.reply_text(str(exc)))
             return
+        await clear_prompt(context, chat_id, st, update.message)
+        await clear_cards(context.bot, chat_id, st)
         st.update(path=new_path, pending=None, pending_data=None, page=0)
         await show_listing(context, None, chat_id, st)
         return
 
     if pending == "search":
+        await clear_prompt(context, chat_id, st, update.message)
         from_folder = st.get("pending_data")
         st.update(pending=None, pending_data=None, rq=text, rdays=0,
                   search_from=from_folder, rhere=from_folder)
@@ -1056,6 +1100,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if pending == "bulk_rename":
+        await clear_prompt(context, chat_id, st, update.message)
+        await clear_cards(context.bot, chat_id, st)
         ids = st.get("pending_data") or []
         recs = [store.get_file(m) for m in ids]
         recs = sorted([r for r in recs if r], key=lambda r: r.get("stored_at") or "")
@@ -1108,10 +1154,103 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         folder = INBOX
         context.bot_data["store"].create_folder(INBOX)
-    await store_media(context, update.message, folder)
+    enqueue_upload(context, update.message, folder)
 
 
-async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
+def enqueue_upload(ctx, msg, folder: str, force: bool = False) -> None:
+    """Add a file to the upload queue and start the worker if it is idle."""
+    global upload_run, upload_task
+    upload_queue.append((msg, folder, force))
+    busy = upload_task is not None and not upload_task.done()
+    if not busy and (upload_run is None or time.monotonic() - upload_run["at"] > BATCH_GAP):
+        upload_run = {"total": 0, "stored": 0, "dups": 0, "failed": [], "folders": set(),
+                      "message_id": None, "shown": 0.0, "at": 0.0, "last": ""}
+    if force and upload_run["dups"]:
+        upload_run["dups"] -= 1  # already counted when it was first received
+    else:
+        upload_run["total"] += 1
+    if not busy:
+        upload_task = asyncio.create_task(_upload_worker(ctx, msg.chat.id))
+
+
+async def drain_uploads() -> None:
+    """Wait until the queue is empty."""
+    if upload_task is not None and not upload_task.done():
+        await upload_task
+
+
+async def _show_status(ctx, chat_id: int, run: dict, text: str) -> None:
+    run["shown"] = time.monotonic()
+    try:
+        run["message_id"] = await _upsert(ctx.bot, chat_id, run["message_id"], text)
+    except Exception as exc:
+        log.warning("could not show upload status: %s", exc)
+
+
+def _progress(run: dict) -> str:
+    return f"⏳ Stored {run['stored']}/{run['total']}"
+
+
+def _summary(run: dict) -> str:
+    folders = run["folders"]
+    where = views.esc(next(iter(folders))) if len(folders) == 1 else f"{len(folders)} folders"
+    if run["total"] == 1 and run["stored"] == 1:
+        return f"📥 Stored {run['last']} in {where}."
+    count = run["stored"]
+    if count == run["total"]:
+        text = f"✅ Stored {count} files in {where}."
+    else:
+        text = f"📥 Stored {count}/{run['total']} files" + (f" in {where}." if folders else ".")
+    if run["dups"]:
+        text += f"\n⚠️ {run['dups']} duplicate(s) waiting for your choice."
+    if run["failed"]:
+        names = "\n".join(f"• {views.esc(n[:60])}" for n in run["failed"][:15])
+        extra = len(run["failed"]) - 15
+        text += f"\n❌ Not stored, please resend:\n{names}" + (f"\n...and {extra} more" if extra > 0 else "")
+    return text
+
+
+async def _upload_worker(ctx, chat_id: int) -> None:
+    run = upload_run
+    while upload_queue:
+        msg, folder, force = upload_queue.popleft()
+        try:
+            await store_media(ctx, msg, folder, force, run)
+        except Exception:
+            log.exception("upload failed")
+            run["failed"].append(_name_of(msg))
+        if upload_queue and time.monotonic() - run["shown"] >= STATUS_EVERY:
+            await _show_status(ctx, chat_id, run, _progress(run))
+    run["at"] = time.monotonic()
+    # A lone duplicate already has its own question; no summary needed.
+    if run["stored"] or run["failed"]:
+        await _show_status(ctx, chat_id, run, _summary(run))
+
+
+def _name_of(msg) -> str:
+    kind, obj = _media_of(msg)
+    return (msg.caption or "").strip() or getattr(obj, "file_name", None) or f"unnamed {kind}"
+
+
+async def _copy_to_archive(ctx, msg, run: dict | None):
+    """Copy to the archive group, waiting as long as Telegram asks when limited."""
+    for attempt in range(1, COPY_ATTEMPTS + 1):
+        try:
+            return await ctx.bot.copy_message(
+                chat_id=ARCHIVE_CHAT_ID, from_chat_id=msg.chat.id, message_id=msg.message_id
+            )
+        except RetryAfter as exc:
+            if attempt == COPY_ATTEMPTS:
+                raise
+            wait = exc.retry_after
+            wait = getattr(wait, "total_seconds", lambda: wait)() + 1
+            if run is not None:
+                await _show_status(ctx, msg.chat.id, run,
+                                   f"{_progress(run)}\nTelegram limit, resuming in {int(wait)}s.")
+            await asyncio.sleep(wait)
+
+
+async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | None = None) -> None:
     store: Store = ctx.bot_data["store"]
     kind, obj = _media_of(msg)
     if kind is None:
@@ -1121,14 +1260,18 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
     if not force and unique:
         dups = store.find_duplicates(unique)
         if dups:
+            if run is not None:
+                run["dups"] += 1
             await _queue_duplicate(ctx, msg, folder, dups[0])
             return
     try:
-        copied = await ctx.bot.copy_message(
-            chat_id=ARCHIVE_CHAT_ID, from_chat_id=msg.chat.id, message_id=msg.message_id
-        )
+        copied = await _copy_to_archive(ctx, msg, run)
     except Exception as exc:
-        await msg.reply_text(f"⚠️ Could not store that file: {exc}")
+        log.warning("could not store a file: %s", exc)
+        if run is None:
+            await msg.reply_text(f"⚠️ Could not store that file: {exc}")
+        else:
+            run["failed"].append(_name_of(msg))
         return
 
     file_type = kind
@@ -1179,16 +1322,10 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
     store.add_file(rec)
     if folder != INBOX:
         store.touch_folder(folder)
-    st = st_for(msg.from_user.id)
-    batch = st.get("batch")
-    if not batch or batch["folder"] != folder or time.monotonic() - batch["at"] > BATCH_GAP:
-        batch = {"folder": folder, "count": 0, "message_id": None}
-    batch["count"] += 1
-    batch["at"] = time.monotonic()
-    st["batch"] = batch
-    what = f"{views.esc(filename)} ({file_type})" if batch["count"] == 1 else f"{batch['count']} files"
-    batch["message_id"] = await _upsert(
-        ctx.bot, msg.chat.id, batch["message_id"], f"📥 Stored {what} in {views.esc(folder)}.")
+    if run is not None:
+        run["stored"] += 1
+        run["folders"].add(folder)
+        run["last"] = f"{views.esc(filename)} ({file_type})"
 
 
 async def _detect_document_type(ctx, file_id: str) -> str | None:

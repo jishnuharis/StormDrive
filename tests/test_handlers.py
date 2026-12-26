@@ -281,7 +281,11 @@ def test_store_mode_media_is_saved_in_open_folder(bot_env):
     msg.reply_text = reply_text
     update = SimpleNamespace(effective_user=SimpleNamespace(id=42), effective_chat=SimpleNamespace(id=42),
                              message=msg)
-    run(handlers.on_media(update, ctx))
+    async def go():
+        await handlers.on_media(update, ctx)
+        await handlers.drain_uploads()
+
+    run(go())
     saved = store.get_file(5001) or store.get_file(5002)
     assert saved is not None
     assert saved["folder"] == "Root/Work"

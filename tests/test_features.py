@@ -24,7 +24,11 @@ def setup(tmp_path):
 
     def tap(data):
         query = FakeQuery(data)
-        run(handlers.on_callback(N(callback_query=query), ctx))
+        async def go():
+            await handlers.on_callback(N(callback_query=query), ctx)
+            await handlers.drain_uploads()
+
+        run(go())
         return query
 
     def say(text):
@@ -113,17 +117,20 @@ def test_uploads_queue_duplicates_and_keep_one_summary(bot_env):
     handlers, store, bot, ctx, tap, say = setup(bot_env)
     handlers.st_for(42).update(mode="store", path="Root")
 
-    def upload(unique, mid):
+    def message(unique, mid):
         doc = N(file_name=f"{unique}.pdf", file_unique_id=unique, file_size=1, thumbnail=None, file_id="x")
         msg = N(caption=None, document=doc, video=None, audio=None, voice=None, sticker=None,
                 photo=None, chat=N(id=42), message_id=mid, from_user=N(id=42))
-        run(handlers.on_media(N(effective_user=N(id=42), message=msg), ctx))
+        return N(effective_user=N(id=42), message=msg)
 
-    upload("new1", 60)
-    upload("u1", 61)
-    upload("new2", 62)
+    async def upload_all():
+        for unique, mid in (("new1", 60), ("u1", 61), ("new2", 62)):
+            await handlers.on_media(message(unique, mid), ctx)
+        await handlers.drain_uploads()
+
+    run(upload_all())
     assert store.direct_file_count("Root") == 3
-    assert any("Stored 2 files" in c[3] for c in bot.calls if c[0] == "edit_message_text")
+    assert any("Stored 2/3" in c[3] for c in bot.calls if c[0] == "edit_message_text")
     tap("dup:keep")
     assert store.direct_file_count("Root") == 4
     tap("m:dupes")
@@ -145,3 +152,50 @@ def test_old_database_gains_new_columns(tmp_path):
     store.add_file({"message_id": 1, "filename": "a", "folder": "Root", "type": "other"})
     store.set_tags(1, ["x"])
     assert store.get_file(1)["tags"] == "x"
+
+
+def test_flood_limit_is_waited_out_and_failures_are_listed(bot_env, monkeypatch):
+    from telegram.error import RetryAfter
+
+    handlers, store, bot, ctx, tap, say = setup(bot_env)
+    handlers.st_for(42).update(mode="store", path="Root")
+    real_copy, waits, seen = bot.copy_message, [], []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    async def flaky(chat_id, from_chat_id, message_id):
+        seen.append(message_id)
+        if message_id == 60 and seen.count(60) == 1:
+            raise RetryAfter(30)
+        if message_id == 61:
+            raise RuntimeError("boom")
+        return await real_copy(chat_id, from_chat_id, message_id)
+
+    monkeypatch.setattr(handlers.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(bot, "copy_message", flaky)
+
+    async def go():
+        for mid in (60, 61):
+            doc = N(file_name=f"f{mid}.pdf", file_unique_id=f"n{mid}", file_size=1, thumbnail=None, file_id="x")
+            msg = N(caption=None, document=doc, video=None, audio=None, voice=None, sticker=None,
+                    photo=None, chat=N(id=42), message_id=mid, from_user=N(id=42))
+            await handlers.on_media(N(effective_user=N(id=42), message=msg), ctx)
+        await handlers.drain_uploads()
+
+    before = store.direct_file_count("Root")
+    run(go())
+    assert waits == [31]
+    assert store.direct_file_count("Root") == before + 1
+    last = [c for c in bot.calls if c[0] in ("send_message", "edit_message_text")][-1]
+    assert "f61.pdf" in last[-1] and "Stored 1/2" in last[-1]
+
+
+def test_prompt_and_answer_are_deleted(bot_env):
+    handlers, store, bot, ctx, tap, say = setup(bot_env)
+    tap("m:browse")
+    tap("newf")
+    handlers.st_for(42)["prompt_ids"] = [prompt := 777]
+    say("Fresh")
+    assert ("delete_message", 42, prompt) in bot.calls
+    assert bot.calls[-1][0] == "send_photo"
