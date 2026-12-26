@@ -27,7 +27,7 @@ from media import (
     thumb_cache_path,
 )
 from paths import child_path, normalize_path
-from views import NEXT_SORT, SORTS, esc, file_label
+from views import NEXT_SORT, SORTS, esc, file_label, nav_row
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +82,7 @@ def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_fi
     elif st.get("multi"):
         lines.append("☑️ Tap files to select, then press Done.")
     else:
-        lines.append("👇 Tap a file to open it.")
+        lines.append("👇 Tap a file to open it. Numbers match the pictures.")
     return "\n".join(lines)[:CAPTION_LIMIT]
 
 
@@ -99,24 +99,15 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
     for i in range(0, len(folder_buttons), FOLDER_COLS):
         rows.append(folder_buttons[i:i + FOLDER_COLS])
 
-    for rec in chunk:
+    for number, rec in enumerate(chunk, start=1):
         mid = rec["message_id"]
         if multi:
-            rows.append([B(file_label(rec, True, mid in selected), callback_data=f"sel:{mid}")])
+            rows.append([B(file_label(rec, True, mid in selected, number), callback_data=f"sel:{mid}")])
         else:
-            rows.append([B(file_label(rec), callback_data=f"fi:{mid}")])
+            rows.append([B(file_label(rec, number=number), callback_data=f"fi:{mid}")])
 
-    if total_pages > 1:
-        nav = []
-        if total_pages > 2 and page > 0:
-            nav.append(B("⏮", callback_data="cp:0"))
-        if page > 0:
-            nav.append(B("◀", callback_data=f"cp:{page - 1}"))
-        nav.append(B(f"{page + 1}/{total_pages}", callback_data="noop"))
-        if page < total_pages - 1:
-            nav.append(B("▶", callback_data=f"cp:{page + 1}"))
-        if total_pages > 2 and page < total_pages - 1:
-            nav.append(B("⏭", callback_data=f"cp:{total_pages - 1}"))
+    nav = nav_row(page, total_pages, prefix="cp")
+    if nav:
         rows.append(nav)
 
     if multi:
@@ -165,7 +156,10 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
         empty = f"No files here. Open a folder below ({len(folders)})."
     else:
         empty = "This folder is empty."
-    photo = render_contact_sheet(list(thumbs), SHEET_COLS, header=header, empty_text=empty)
+    picked: set[int] = set()
+    if st.get("multi"):
+        picked = {i for i, rec in enumerate(chunk) if rec["message_id"] in st.get("selected", set())}
+    photo = render_contact_sheet(list(thumbs), SHEET_COLS, header=header, empty_text=empty, selected=picked)
     caption = _caption(path, chunk, page, total_pages, len(files), st)
     keyboard = _keyboard(store, path, folders, chunk, page, total_pages, st)
     return photo, caption, keyboard

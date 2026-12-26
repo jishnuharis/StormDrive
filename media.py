@@ -381,8 +381,11 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> str
 
 
 def render_contact_sheet(thumbs: list[bytes], cols: int, cell: tuple[int, int] = SHEET_CELL,
-                         pad: int = 6, header: str = "", empty_text: str = "") -> bytes:
-    """Lay out thumbnails in a grid, in reading order, as one JPEG.
+                         pad: int = 6, header: str = "", empty_text: str = "",
+                         selected: set[int] | None = None) -> bytes:
+    """Lay out thumbnails in a grid, numbered 1..N in reading order, as one JPEG.
+
+    Cells whose index is in ``selected`` get a green border and a tick.
 
     ``header`` is drawn on a band across the top. ``empty_text`` is drawn in the
     middle when there are no thumbnails. The grid is kept close to 4:3 so that
@@ -395,6 +398,8 @@ def render_contact_sheet(thumbs: list[bytes], cols: int, cell: tuple[int, int] =
     height = band + rows * cell[1] + (rows + 1) * pad
     canvas = Image.new("RGB", (width, height), (28, 28, 30))
     draw = ImageDraw.Draw(canvas)
+
+    font = _load_font(22)
 
     if header:
         head_font = _load_font(20)
@@ -420,6 +425,20 @@ def render_contact_sheet(thumbs: list[bytes], cols: int, cell: tuple[int, int] =
         except Exception:
             img = _placeholder("other", cell)
         canvas.paste(img, (x, y))
+        picked = i in (selected or set())
+        if picked:
+            draw.rectangle([x, y, x + cell[0] - 1, y + cell[1] - 1], outline=(46, 204, 113), width=8)
+        label = str(i + 1)
+        bbox = draw.textbbox((0, 0), label, font=font)
+        box_w = (bbox[2] - bbox[0]) + 16
+        box_h = (bbox[3] - bbox[1]) + 12
+        fill = (46, 204, 113) if picked else (0, 0, 0)
+        draw.rounded_rectangle([x + 8, y + 8, x + 8 + box_w, y + 8 + box_h], radius=5, fill=fill)
+        draw.text((x + 16 - bbox[0], y + 14 - bbox[1]), label, font=font, fill=(255, 255, 255))
+        if picked:  # drawn as lines so it does not depend on a font having the glyph
+            cx, cy = x + cell[0] - 28, y + 28
+            draw.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], fill=(46, 204, 113))
+            draw.line([(cx - 9, cy), (cx - 2, cy + 8), (cx + 10, cy - 7)], fill=(255, 255, 255), width=5)
     buf = io.BytesIO()
     canvas.save(buf, format="JPEG", quality=88)
     return buf.getvalue()

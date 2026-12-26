@@ -509,7 +509,8 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         t = data[3:]
         recs = [r for r in store.all_files() if effective_type(r) == t]
         recs.sort(key=lambda r: r.get("stored_at") or "", reverse=True)
-        st.update(results=recs, rtitle=f"Files of type {t}", rextra=None, rpage=0, ret="results")
+        st.update(results=recs, rtitle=f"Files of type {t}",
+                  rextra=[[B("◀ Back to types", callback_data="m:bytype")]], rpage=0, ret="results")
         await show_results(context, query, chat_id, st)
         return
 

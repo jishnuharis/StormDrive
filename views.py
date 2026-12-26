@@ -34,19 +34,24 @@ def nav_row(page: int, total_pages: int, prefix: str = "pg") -> list[B]:
     if total_pages <= 1:
         return []
     row = []
+    if total_pages > 2 and page > 0:
+        row.append(B("⏮", callback_data=f"{prefix}:0"))
     if page > 0:
         row.append(B("◀", callback_data=f"{prefix}:{page - 1}"))
     row.append(B(f"{page + 1}/{total_pages}", callback_data="noop"))
     if page < total_pages - 1:
         row.append(B("▶", callback_data=f"{prefix}:{page + 1}"))
+    if total_pages > 2 and page < total_pages - 1:
+        row.append(B("⏭", callback_data=f"{prefix}:{total_pages - 1}"))
     return row
 
 
-def file_label(rec: dict, multi: bool = False, selected: bool = False) -> str:
+def file_label(rec: dict, multi: bool = False, selected: bool = False, number: int = 0) -> str:
     mark = ("✅ " if selected else "⬜ ") if multi else ""
     fav = "⭐ " if rec.get("favourite") else ""
     icon = file_type_emoji(effective_type(rec))
-    return f"{mark}{fav}{icon} {rec['filename']}"[:60]
+    num = f"{number}. " if number else ""
+    return f"{mark}{num}{fav}{icon} {rec['filename']}"[:60]
 
 
 def main_menu(owner_disk: bool = True) -> InlineKeyboardMarkup:
@@ -143,11 +148,11 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
 
     if mode in ("store", "browse", "move", "copy", "movefolder"):
         top.append([B("➕ New folder", callback_data="newf")])
+    bottom = [B("🏠 Main menu", callback_data="menu")]
     if path != "Root":
-        top.append([B("⬆ Up", callback_data="up")])
-    top.append([B("🏠 Main menu", callback_data="menu")])
+        bottom.insert(0, B("⬆️ Up", callback_data="up"))
 
-    kb = InlineKeyboardMarkup(top + rows)
+    kb = InlineKeyboardMarkup(rows + top + [bottom])
     titles = {
         "browse": "📂 Browse", "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
         "movefolder": "📁 Move folder to", "rename": "✏️ Rename", "delete": "🗑 Delete",
@@ -192,7 +197,7 @@ def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, Inlin
         [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
         [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
         [B("🔗 Share", callback_data=f"share:{mid}"), B("🗑 Move to Trash", callback_data=f"del:{mid}")],
-        [B("◀ Back", callback_data="back"), B("🏠 Menu", callback_data="menu")],
+        [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
     ])
     return "\n".join(lines), kb
 
@@ -205,12 +210,12 @@ def results_view(title: str, mids_or_recs: list, st: dict, page_key: str = "rp",
     nav = nav_row(page, total_pages, prefix=page_key)
     if nav:
         rows.append(nav)
-    top = list(extra_top or [])
-    top.append([B("🏠 Main menu", callback_data="menu")])
+    controls = list(extra_top or [])
+    controls.append([B("🏠 Main menu", callback_data="menu")])
     text = f"<b>{esc(title)}</b>\n📄 {len(mids_or_recs)} file(s)"
     if not mids_or_recs:
         text += "\n<i>Nothing to show.</i>"
-    return text, InlineKeyboardMarkup(top + rows)
+    return text, InlineKeyboardMarkup(rows + controls)
 
 
 def stats_text(store) -> str:
@@ -280,7 +285,7 @@ def storage_text(store, path: str) -> tuple[str, InlineKeyboardMarkup]:
             rows.append([B(f"📁 {name} ({format_bytes(sz)})", callback_data=f"sc:{subs.index(name)}")])
     nav = []
     if path != "Root":
-        nav.append(B("⬆ Up", callback_data="scup"))
+        nav.append(B("⬆️ Up", callback_data="scup"))
     nav.append(B("🏠 Main menu", callback_data="menu"))
     rows.append(nav)
     return "\n".join(lines), InlineKeyboardMarkup(rows)
@@ -296,7 +301,7 @@ def type_menu(prefix: str, extra_cb: str | None = None) -> InlineKeyboardMarkup:
 
 
 def bytype_menu() -> tuple[str, InlineKeyboardMarkup]:
-    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt")
+    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt", extra_cb="menu")
 
 
 def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
@@ -308,7 +313,7 @@ def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
         [B("📋 Copy", callback_data="mb:copy"), B("🔀 Move", callback_data="mb:move")],
         [B("✏️ Rename pattern", callback_data="mb:ren"), B("🏷 Set type", callback_data="mb:type")],
         [B("🗑 Move to Trash", callback_data="mb:del")],
-        [B("◀ Back", callback_data="sel:back"), B("🏠 Menu", callback_data="menu")],
+        [B("◀ Back", callback_data="sel:back"), B("🏠 Main menu", callback_data="menu")],
     ])
     return text, kb
 
@@ -322,5 +327,5 @@ def share_text(rec: dict, link: str) -> str:
 def share_markup(mid: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [B("❌ Revoke link", callback_data=f"unshare:{mid}")],
-        [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Menu", callback_data="menu")],
+        [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Main menu", callback_data="menu")],
     ])
