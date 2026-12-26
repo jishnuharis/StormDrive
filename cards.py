@@ -120,6 +120,7 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
                      B("☑️ Select", callback_data="sel:on")])
         if chunk:
             rows.append([B(f"📤 Get this page ({len(chunk)})", callback_data="pgget")])
+        rows.append([B("➕ New folder", callback_data="newf")])
         second = [B("🔍 Search here", callback_data="sh:here")]
         if path != "Root":
             second.append(B("⚙️ Folder options", callback_data="finfo"))
