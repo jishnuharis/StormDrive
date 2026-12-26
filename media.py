@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
 from pathlib import Path
 
@@ -367,6 +368,43 @@ def render_thumbnail(
     return buf.getvalue()
 
 
+SHEET_CELL = (240, 135)
+
+
+def render_contact_sheet(thumbs: list[bytes], cols: int, cell: tuple[int, int] = SHEET_CELL,
+                         pad: int = 6) -> bytes:
+    """Lay out thumbnails in a grid, numbered 1..N in reading order, as one JPEG.
+
+    Each thumbnail is centre-cropped to ``cell``. A thumbnail that cannot be
+    decoded gets a placeholder, so one bad file never breaks the sheet.
+    """
+    rows = max(1, math.ceil(len(thumbs) / cols))
+    width = cols * cell[0] + (cols + 1) * pad
+    height = rows * cell[1] + (rows + 1) * pad
+    canvas = Image.new("RGB", (width, height), (28, 28, 30))
+    draw = ImageDraw.Draw(canvas)
+    font = _load_font(18)
+    for i, data in enumerate(thumbs):
+        row, col = divmod(i, cols)
+        x = pad + col * (cell[0] + pad)
+        y = pad + row * (cell[1] + pad)
+        try:
+            with Image.open(io.BytesIO(data)) as src:
+                img = _fit_cover(src.convert("RGB"), cell)
+        except Exception:
+            img = _placeholder("other", cell)
+        canvas.paste(img, (x, y))
+        label = str(i + 1)
+        bbox = draw.textbbox((0, 0), label, font=font)
+        box_w = (bbox[2] - bbox[0]) + 12
+        box_h = (bbox[3] - bbox[1]) + 8
+        draw.rounded_rectangle([x + 6, y + 6, x + 6 + box_w, y + 6 + box_h], radius=4, fill=(0, 0, 0))
+        draw.text((x + 12 - bbox[0], y + 10 - bbox[1]), label, font=font, fill=(255, 255, 255))
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
 def thumb_cache_path(cache_dir: Path, file_unique_id: str) -> Path:
     raw = str(file_unique_id or "")
     safe = re.sub(r"[^A-Za-z0-9_-]", "", raw)
@@ -393,5 +431,5 @@ __all__ = [
     "classify_by_extension", "effective_type", "file_type_emoji",
     "mime_to_type", "detect_mime",
     "format_bytes", "format_duration", "format_uptime", "format_ago",
-    "render_thumbnail", "thumb_cache_path", "fetch_thumbnail_bytes",
+    "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes",
 ]

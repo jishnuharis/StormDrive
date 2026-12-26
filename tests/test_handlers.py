@@ -57,6 +57,10 @@ class FakeBot:
                                 thumbnail=SimpleNamespace(file_id="thumb-fwd"))
         return self._msg(video=video, photo=None, document=None, audio=None, voice=None, sticker=None)
 
+    async def edit_message_media(self, chat_id, message_id, media, reply_markup=None):
+        self.calls.append(("edit_message_media", chat_id, message_id))
+        return True
+
     async def get_file(self, file_id):
         raise RuntimeError("no network in tests")
 
@@ -198,18 +202,30 @@ def test_search_scopes_to_folder_and_filters(bot_env):
     assert handlers.st_for(42)["rhere"] == "Root/Work"
 
 
-def test_card_page_renders_and_caches_file_id(bot_env):
+def test_card_sheet_sends_one_photo_and_edits_it_when_paging(bot_env):
     import cards
 
     store = make_store(bot_env)
+    for n in range(13):  # 13 extra files, so the folder spans two sheet pages
+        store.add_file({"message_id": 100 + n, "filename": f"pic{n}.jpg", "folder": "Root/Work",
+                        "type": "image", "stored_at": "2026-12-23T10:00:00+05:30",
+                        "file_size": 1, "file_unique_id": f"img{n}"})
     bot = FakeBot()
     st = {"card_msgs": [], "cpage": 0}
     recs = store.list_files("Root/Work")
     run(cards.send_cards_page(bot, 42, store, st, recs))
     kinds = [c[0] for c in bot.calls]
-    assert kinds.count("send_photo") >= 2  # one upload per uncached file, plus the card sends
-    assert store.get_file(2)["card_file_id"]
-    assert st["card_msgs"]
+    assert kinds.count("send_photo") == 1
+    assert len(st["card_msgs"]) == 1
+
+    st["cpage"] = 1
+    run(cards.send_cards_page(bot, 42, store, st, recs))
+    kinds = [c[0] for c in bot.calls]
+    assert kinds.count("send_photo") == 1          # paging never sends a new photo
+    assert kinds.count("edit_message_media") == 1
+    assert len(st["card_msgs"]) == 1
+    assert cards.sheet_page(recs, 1)[1:] == (1, 2)
+
 
 
 def test_store_mode_media_is_saved_in_open_folder(bot_env):
