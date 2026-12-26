@@ -8,5 +8,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY config.py store.py paths.py migrate.py media.py disk_report.py views.py cards.py archive.py handlers.py main.py ./
 
 ENV DB_PATH=/data/stormdrive.sqlite
-VOLUME ["/data"]
 CMD ["python", "main.py"]
