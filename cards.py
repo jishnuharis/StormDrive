@@ -22,7 +22,6 @@ from media import (
     SHEET_CELL,
     effective_type,
     fetch_thumbnail_bytes,
-    file_type_emoji,
     format_bytes,
     format_duration,
     render_contact_sheet,
@@ -39,6 +38,7 @@ SHEET_PER_PAGE = SHEET_COLS * 4
 BUTTONS_PER_ROW = 6
 FOLDER_COLS = 2
 NAME_LIMIT = 28
+CAPTION_NAME_LIMIT = 26
 FOLDER_LABEL_LIMIT = 24
 CAPTION_LIMIT = 1000
 
@@ -73,30 +73,37 @@ def sheet_page(items: list, page: int) -> tuple[list, int, int]:
     return items[page * SHEET_PER_PAGE:(page + 1) * SHEET_PER_PAGE], page, total_pages
 
 
-def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
+def _row(i: int, rec: dict, st: dict) -> str:
+    """One aligned, plain-ASCII row of the caption's code block."""
     multi = bool(st.get("multi"))
-    selected = st.get("selected", set())
-    lines = [f"📂 <b>{esc(path)}</b>"]
+    selected = rec["message_id"] in st.get("selected", set())
+    mark = ("[x]" if selected else "[ ]") if multi else ""
+    star = "*" if rec.get("favourite") else " "
+    name = _short(rec["filename"], CAPTION_NAME_LIMIT).ljust(CAPTION_NAME_LIMIT)
+    kind = effective_type(rec).ljust(8)
+    size = format_bytes(rec.get("file_size")).rjust(9)
+    dur = (format_duration(rec.get("duration")) or "").rjust(7)
+    return f"{mark}{star}{i:>2} {name} {kind} {size} {dur}".rstrip()
+
+
+def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
     summary = f"{total_files} file(s)"
     if total_pages > 1:
-        summary += f", page {page + 1} of {total_pages}"
-    lines.append(f"{esc(summary)} · {esc(SORTS[st['sort']])}")
+        summary += f" · page {page + 1} of {total_pages}"
+    head = [f"📂 <b>{esc(path)}</b>", f"{esc(summary)} · {esc(SORTS[st['sort']])}"]
     if not chunk:
-        lines.append("No files here yet.")
-    for i, rec in enumerate(chunk, start=1):
-        mark = ("✅ " if rec["message_id"] in selected else "⬜ ") if multi else ""
-        fav = "⭐ " if rec.get("favourite") else ""
-        parts = [format_bytes(rec.get("file_size"))]
-        if rec.get("duration"):
-            parts.append(format_duration(rec["duration"]))
-        lines.append(f"{mark}{i}. {fav}{file_type_emoji(effective_type(rec))} {esc(_short(rec['filename']))} "
-                     f"<i>({esc(' · '.join(p for p in parts if p))})</i>")
-    lines.append("Tap numbers to select, then press Done." if multi else "Tap a number to open a file.")
-    text = "\n".join(lines)
-    while len(text) > CAPTION_LIMIT and len(lines) > 2:
-        lines.pop(-2)
-        text = "\n".join(lines)
-    return text
+        return "\n".join(head + ["No files here yet."])[:CAPTION_LIMIT]
+
+    rows = [_row(i, rec, st) for i, rec in enumerate(chunk, start=1)]
+    foot = "Tap [ ] boxes to select, then press Done." if st.get("multi") else "Tap a number to open a file."
+    # Drop trailing rows only if the caption would exceed Telegram's limit.
+    while rows:
+        block = "<pre>" + esc("\n".join(rows)) + "</pre>"
+        text = "\n".join(head + [block, foot])
+        if len(text) <= CAPTION_LIMIT:
+            return text
+        rows.pop()
+    return "\n".join(head + [foot])
 
 
 def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
