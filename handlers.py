@@ -14,11 +14,12 @@ from telegram.ext import ContextTypes
 import views
 from archive import disk_command, send_disk_report
 from cards import clear_cards, show_browse
-from config import ARCHIVE_CHAT_ID, IST, OWNER_ID, RECENT_N
+from config import ARCHIVE_CHAT_ID, IST, OWNER_ID, PAGE_SIZE, RECENT_N
 from media import (
     classify_by_extension,
     detect_mime,
     effective_type,
+    format_bytes,
     mime_to_type,
 )
 from paths import child_path, normalize_path, now_ist_iso, parent_path
@@ -69,6 +70,7 @@ async def render(ctx, query, chat_id: int, text: str, kb: InlineKeyboardMarkup) 
 
 async def show_listing(ctx, query, chat_id: int, st: dict) -> None:
     store: Store = ctx.bot_data["store"]
+    st["ret"] = "list"
     if st["mode"] == "browse":
         await show_browse(ctx.bot, chat_id, store, st, query)
         return
@@ -78,6 +80,10 @@ async def show_listing(ctx, query, chat_id: int, st: dict) -> None:
 
 
 async def show_results(ctx, query, chat_id: int, st: dict) -> None:
+    store: Store = ctx.bot_data["store"]
+    st["ret"] = "results"
+    fresh = (store.get_file(r["message_id"]) for r in st["results"])
+    st["results"] = [r for r in fresh if r and not r.get("deleted_at")]
     text, kb = views.results_view(st["rtitle"], st["results"], st, "rp", extra_top=st.get("rextra"))
     await render(ctx, query, chat_id, text, kb)
 
@@ -86,9 +92,14 @@ async def show_panel(ctx, query, chat_id: int, mid: int) -> None:
     store: Store = ctx.bot_data["store"]
     rec = store.get_file(mid)
     if rec is None or rec.get("deleted_at"):
-        await render(ctx, query, chat_id, "That file no longer exists.", InlineKeyboardMarkup(views.back_menu_rows()))
+        await render(ctx, query, chat_id, "⚠️ That file no longer exists.", InlineKeyboardMarkup(views.back_menu_rows()))
         return
-    text, kb = views.file_panel(rec)
+    st = st_for(OWNER_ID)
+    if st.get("ret") == "results":
+        siblings = [r["message_id"] for r in st["results"]]
+    else:
+        siblings = st["view_ids"]
+    text, kb = views.file_panel(rec, siblings)
     await render(ctx, query, chat_id, text, kb)
 
 
@@ -130,14 +141,14 @@ async def _open_share(update: Update, context, token: str) -> None:
     store: Store = context.bot_data["store"]
     rec = store.find_by_share_token(token)
     if rec is None:
-        await update.message.reply_text("This share link is invalid, expired, or has been revoked.")
+        await update.message.reply_text("⚠️ This share link is invalid, expired, or has been revoked.")
         return
     try:
         await context.bot.copy_message(
             chat_id=update.effective_chat.id, from_chat_id=ARCHIVE_CHAT_ID, message_id=rec["message_id"]
         )
     except Exception:
-        await update.message.reply_text("This file is no longer available.")
+        await update.message.reply_text("⚠️ This file is no longer available.")
 
 
 async def menu_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -221,12 +232,34 @@ async def trash_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # Callback router
 # ---------------------------------------------------------------------------
 
+class _AnswerOnce:
+    """Telegram honours one answer per button tap: keep the first, ignore the rest."""
+
+    def __init__(self, query):
+        self._query = query
+        self._answered = False
+
+    def __getattr__(self, name):
+        return getattr(self._query, name)
+
+    async def answer(self, *args, **kwargs):
+        if not self._answered:
+            self._answered = True
+            await self._query.answer(*args, **kwargs)
+
+
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    query = update.callback_query
+    query = _AnswerOnce(update.callback_query)
+    try:
+        await _route(update, context, query)
+    finally:
+        await query.answer()
+
+
+async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> None:
     if query.from_user.id != OWNER_ID:
         await query.answer("⛔ Unauthorized.", show_alert=True)
         return
-    await query.answer()
     data = query.data or ""
     uid = query.from_user.id
     chat_id = query.message.chat.id
@@ -242,13 +275,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if data.startswith("m:"):
         return await _main_entry(context, query, chat_id, uid, st, data[2:])
-    if data == "fback":
-        if st.get("ret") == "results":
-            await show_results(context, query, chat_id, st)
-        else:
-            await show_listing(context, query, chat_id, st)
-        return
-
     if data.startswith("cd:"):
         idx = int(data[3:])
         if idx < len(st["children"]):
@@ -281,22 +307,30 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         else:
             await show_listing(context, query, chat_id, st)
         return
+    if data == "pgget":
+        start = st["cpage"] * PAGE_SIZE
+        sent = 0
+        for mid in st["view_ids"][start:start + PAGE_SIZE]:
+            try:
+                await context.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                sent += 1
+            except Exception:
+                log.warning("could not send %s", mid)
+        await query.answer(f"📤 Sent {sent} file(s).")
+        return
     if data == "finfo":
         path = normalize_path(st["path"])
-        text = (f"📁 <b>Folder options</b>\n{views.esc(path)}\n"
-                f"Files here: {store.direct_file_count(path)}, total: {store.tree_file_count(path)}")
+        text = (f"⚙️ <b>Folder options</b>\n📁 {views.esc(path)}\n"
+                f"📄 Files here: {store.direct_file_count(path)}, total: {store.tree_file_count(path)}\n"
+                f"📦 Size: {format_bytes(store.tree_size(path))}")
         rows = [
-            [B("Rename folder", callback_data="rdir"), B("Move folder", callback_data="mvf")],
-            [B("Delete folder and contents", callback_data="dtree")],
-            [B("Back", callback_data="fback")],
-            [B("Main menu", callback_data="menu")],
+            [B("✏️ Rename folder", callback_data="rdir"), B("🔀 Move folder", callback_data="mvf")],
+            [B("🗑 Delete folder and contents", callback_data="dtree")],
+            [B("◀ Back", callback_data="sel:back")],
+            [B("🏠 Main menu", callback_data="menu")],
         ]
         await render(context, query, chat_id, text, InlineKeyboardMarkup(rows))
         return
-    if data == "fback":
-        await show_listing(context, query, chat_id, st)
-        return
-
     if data.startswith("sel:"):
         return await _selection(context, query, chat_id, st, data[4:])
     if data.startswith("mb:"):
@@ -313,7 +347,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     if data.startswith("fi:"):
-        st["ret"] = "list" if st.get("ret") != "results" else "results"
         await show_panel(context, query, chat_id, int(data[3:]))
         return
     if data.startswith("get:"):
@@ -322,7 +355,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await context.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
             await query.answer("📤 Sent.")
         except Exception as exc:
-            await query.answer(f"Could not send: {exc}"[:190], show_alert=True)
+            await query.answer(f"⚠️ Could not send: {exc}"[:190], show_alert=True)
         return
     if data.startswith("fav:"):
         _, mid, val = data.split(":")
@@ -347,7 +380,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         st.update(pending="rename_file", pending_data=mid)
         await render(context, query, chat_id,
                      f"Send the new name for <b>{views.esc(rec['filename'])}</b>.",
-                     InlineKeyboardMarkup([[B("Cancel", callback_data=f"fi:{mid}")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
         return
     if data.startswith("del:"):
         mid = int(data[4:])
@@ -377,7 +410,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         st.update(pending="new_folder", pending_data=None)
         await render(context, query, chat_id,
                      f"Send the new folder name. It will be created in {views.esc(normalize_path(st['path']))}.",
-                     InlineKeyboardMarkup([[B("Cancel", callback_data="back")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
     if data == "rdir":
         path = normalize_path(st["path"])
@@ -386,7 +419,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         st.update(pending="rename_folder", pending_data=path)
         await render(context, query, chat_id, "Send the new name for this folder.",
-                     InlineKeyboardMarkup([[B("Cancel", callback_data="back")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
     if data == "mvf":
         st.update(mode="movefolder", src_folder=normalize_path(st["path"]), path="Root", page=0)
@@ -470,7 +503,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         st.update(pending="search", pending_data=normalize_path(st["path"]))
         await render(context, query, chat_id,
                      f"Type part of a file name to search in {views.esc(normalize_path(st['path']))}.",
-                     InlineKeyboardMarkup([[B("Cancel", callback_data="back")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data="back")]]))
         return
     if data.startswith("bt:"):
         t = data[3:]
@@ -504,7 +537,7 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
         await show_listing(ctx, query, chat_id, st)
     elif key == "inbox":
         store.create_folder(INBOX)
-        st.update(mode="browse", path=INBOX, page=0, cpage=0, multi=False, selected=set())
+        st.update(mode="browse", path=INBOX, page=0, cpage=0, multi=False, selected=set(), pending=None)
         await show_listing(ctx, query, chat_id, st)
     elif key == "recent":
         st.update(results=store.recent(RECENT_N), rtitle="Recent files", rextra=None, rpage=0, ret="results")
@@ -541,12 +574,12 @@ def _trash_one(store: Store, mid: int) -> bool:
 
 
 def _search_extra(st: dict) -> list[list[B]]:
-    rows = [[B("Any time", callback_data="sn:0"), B("Last 7 days", callback_data="sn:7"),
-             B("Last 30 days", callback_data="sn:30")]]
+    rows = [[B("🕐 Any time", callback_data="sn:0"), B("📅 Last 7 days", callback_data="sn:7"),
+             B("🗓 Last 30 days", callback_data="sn:30")]]
     if st.get("rhere"):
-        rows.append([B("All folders", callback_data="sa:all")])
+        rows.append([B("🌐 All folders", callback_data="sa:all")])
     elif st.get("search_from"):
-        rows.append([B("This folder only", callback_data="sa:here")])
+        rows.append([B("📁 This folder only", callback_data="sa:here")])
     return rows
 
 
@@ -576,6 +609,14 @@ async def _selection(ctx, query, chat_id, st, key) -> None:
         recs = [r for r in recs if r]
         text, kb = views.multi_panel(recs)
         await render(ctx, query, chat_id, text, kb)
+    elif key == "all":
+        start = st["cpage"] * PAGE_SIZE
+        page_ids = set(st["view_ids"][start:start + PAGE_SIZE])
+        if page_ids <= st["selected"]:
+            st["selected"] -= page_ids
+        else:
+            st["selected"] |= page_ids
+        await show_listing(ctx, query, chat_id, st)
     elif key == "back":
         await show_listing(ctx, query, chat_id, st)
     else:
@@ -618,7 +659,7 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await render(ctx, query, chat_id,
                      "Send a pattern for the new names. Use {n} for the number, "
                      "for example Trip {n}. Extensions are kept.",
-                     InlineKeyboardMarkup([[B("Cancel", callback_data="sel:back")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data="sel:back")]]))
         return
     elif key == "type":
         await render(ctx, query, chat_id, "🏷 Choose a type for the selected files.",
@@ -712,6 +753,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if pending == "rename_file":
         mid = st.get("pending_data")
+        old = store.get_file(mid)
+        suffix = Path(old["filename"]).suffix if old else ""
+        if suffix and classify_by_extension(text) == "other" and not text.lower().endswith(suffix.lower()):
+            text += suffix
         if store.update_file(mid, filename=text):
             await update.message.reply_text(f"✅ Renamed to {text}.")
         st.update(pending=None, pending_data=None)
@@ -755,7 +800,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 new_name += suffix
             store.update_file(rec["message_id"], filename=new_name)
         st.update(pending=None, pending_data=None, multi=False, selected=set())
-        await update.message.reply_text(f"Renamed {len(recs)} file(s).")
+        await update.message.reply_text(f"✅ Renamed {len(recs)} file(s).")
         await show_listing(context, None, chat_id, st)
         return
 
@@ -802,7 +847,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
     store: Store = ctx.bot_data["store"]
     kind, obj = _media_of(msg)
     if kind is None:
-        await msg.reply_text("That message has no file I can store.")
+        await msg.reply_text("⚠️ That message has no file I can store.")
         return
     unique = getattr(obj, "file_unique_id", None)
     if not force and unique:
@@ -815,7 +860,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
                 f"⚠️ This file is already in the archive as {d['filename']} in "
                 f"{views.esc(d['folder'])}. Store another copy?",
                 reply_markup=InlineKeyboardMarkup([[
-                    B("Store anyway", callback_data="dup:keep"), B("Skip", callback_data="dup:skip"),
+                    B("📥 Store anyway", callback_data="dup:keep"), B("⏭ Skip", callback_data="dup:skip"),
                 ]]),
             )
             return
@@ -824,7 +869,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False) -> None:
             chat_id=ARCHIVE_CHAT_ID, from_chat_id=msg.chat.id, message_id=msg.message_id
         )
     except Exception as exc:
-        await msg.reply_text(f"Could not store that file: {exc}")
+        await msg.reply_text(f"⚠️ Could not store that file: {exc}")
         return
 
     file_type = kind

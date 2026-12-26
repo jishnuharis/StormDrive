@@ -341,18 +341,16 @@ async def _noop(replies, text):
     replies.append(text)
 
 
-def test_caption_is_a_quote_block_and_fits_telegram_limit(bot_env):
+def test_browse_has_one_button_per_file_up_to_twelve(bot_env):
     import cards
+    import handlers
 
     store = make_store(bot_env)
-    for n in range(12):  # long names, so the quote block is as large as it can get
-        store.add_file({"message_id": 300 + n, "filename": "a-very-long-file-name-" * 3 + str(n) + ".mp4",
-                        "folder": "Root/Work", "type": "video", "stored_at": "2026-12-23T10:00:00+05:30",
-                        "file_size": 123456789, "duration": 3725, "file_unique_id": f"long{n}"})
-    st = _browse_state()
-    _, caption, _ = run(cards.build_browse(FakeBot(), store, st))
-    assert caption.count("<blockquote>") == 1 and caption.count("</blockquote>") == 1
-    assert "<pre>" not in caption
+    for i in range(100, 130):
+        store.add_file({"message_id": i, "filename": f"f{i}.txt", "folder": "Root", "type": "document",
+                        "stored_at": "2026-12-23T10:00:00+05:30", "file_size": 1, "file_unique_id": f"x{i}"})
+    st = handlers.fresh_state()
+    _, caption, kb = run(cards.build_browse(FakeBot(), store, st))
+    files = [row for row in kb.inline_keyboard if row[0].callback_data.startswith("fi:")]
+    assert len(files) == 12 and all(len(row) == 1 for row in files)
     assert len(caption) <= cards.CAPTION_LIMIT
-    rows = caption.split("<blockquote>")[1].split("</blockquote>")[0].splitlines()
-    assert rows and rows[0].startswith("1. ")

@@ -1,9 +1,8 @@
-"""Browse view: a folder page is one contact-sheet photo with its files numbered.
+"""Browse view: a contact-sheet photo of the page with one button per file.
 
-The caption lists the page's files, the number buttons open them (or select
-them while multi-select is on), and the folder, sort and control buttons sit
-below. Paging, sorting and folder moves edit the same message, so each place
-has one browser message in the chat.
+The file buttons open a file (or select it while multi-select is on), and the
+folder, sort and control buttons sit around them. Paging, sorting and folder
+moves edit the same message, so each place has one browser message in the chat.
 """
 
 from __future__ import annotations
@@ -22,24 +21,20 @@ from media import (
     SHEET_CELL,
     effective_type,
     fetch_thumbnail_bytes,
-    file_type_emoji,
     format_bytes,
-    format_duration,
     render_contact_sheet,
     render_thumbnail,
     thumb_cache_path,
 )
 from paths import child_path, normalize_path
-from views import NEXT_SORT, SORTS, esc
+from views import NEXT_SORT, SORTS, esc, file_label
 
 log = logging.getLogger(__name__)
 
 SHEET_COLS = 3
 SHEET_PER_PAGE = SHEET_COLS * 4
-BUTTONS_PER_ROW = 6
 FOLDER_COLS = 2
 NAME_LIMIT = 28
-CAPTION_NAME_LIMIT = 26
 FOLDER_LABEL_LIMIT = 24
 CAPTION_LIMIT = 1000
 
@@ -74,39 +69,21 @@ def sheet_page(items: list, page: int) -> tuple[list, int, int]:
     return items[page * SHEET_PER_PAGE:(page + 1) * SHEET_PER_PAGE], page, total_pages
 
 
-def _row(i: int, rec: dict, st: dict) -> str:
-    """One line of the quoted list: number, name, then size and duration."""
-    multi = bool(st.get("multi"))
-    selected = rec["message_id"] in st.get("selected", set())
-    mark = ("☑️ " if selected else "⬜ ") if multi else ""
-    fav = "⭐ " if rec.get("favourite") else ""
-    icon = file_type_emoji(effective_type(rec))
-    name = esc(_short(rec["filename"], CAPTION_NAME_LIMIT))
-    parts = [format_bytes(rec.get("file_size"))]
-    if rec.get("duration"):
-        parts.append(format_duration(rec["duration"]))
-    details = " · ".join(p for p in parts if p)
-    return f"{mark}{fav}{i}. {icon} {name} <i>({esc(details)})</i>"
-
-
 def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
-    summary = f"{total_files} file(s)"
+    summary = f"📄 {total_files} file(s)"
+    size = sum(rec.get("file_size") or 0 for rec in chunk)
+    if size:
+        summary += f" · 📦 {format_bytes(size)} on this page"
     if total_pages > 1:
         summary += f" · page {page + 1} of {total_pages}"
-    head = [f"📂 <b>{esc(path)}</b>", f"{esc(summary)} · {esc(SORTS[st['sort']])}"]
+    lines = [f"📂 <b>{esc(path)}</b>", esc(summary), esc(SORTS[st["sort"]])]
     if not chunk:
-        return "\n".join(head + ["No files here yet."])[:CAPTION_LIMIT]
-
-    rows = [_row(i, rec, st) for i, rec in enumerate(chunk, start=1)]
-    foot = "Tap ⬜ boxes to select, then press Done." if st.get("multi") else "Tap a number to open a file."
-    # Drop trailing rows only if the caption would exceed Telegram's limit.
-    while rows:
-        block = "<blockquote>" + "\n".join(rows) + "</blockquote>"
-        text = "\n".join(head + [block, foot])
-        if len(text) <= CAPTION_LIMIT:
-            return text
-        rows.pop()
-    return "\n".join(head + [foot])
+        lines.append("📭 No files here yet.")
+    elif st.get("multi"):
+        lines.append("☑️ Tap files to select, then press Done.")
+    else:
+        lines.append("👇 Tap a file to open it.")
+    return "\n".join(lines)[:CAPTION_LIMIT]
 
 
 def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
@@ -122,36 +99,36 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
     for i in range(0, len(folder_buttons), FOLDER_COLS):
         rows.append(folder_buttons[i:i + FOLDER_COLS])
 
-    number_row: list[B] = []
-    for i, rec in enumerate(chunk, start=1):
+    for rec in chunk:
         mid = rec["message_id"]
         if multi:
-            label = f"✅ {i}" if mid in selected else str(i)
-            button = B(label, callback_data=f"sel:{mid}")
+            rows.append([B(file_label(rec, True, mid in selected), callback_data=f"sel:{mid}")])
         else:
-            button = B(str(i), callback_data=f"fi:{mid}")
-        number_row.append(button)
-        if len(number_row) == BUTTONS_PER_ROW:
-            rows.append(number_row)
-            number_row = []
-    if number_row:
-        rows.append(number_row)
+            rows.append([B(file_label(rec), callback_data=f"fi:{mid}")])
 
     if total_pages > 1:
         nav = []
+        if total_pages > 2 and page > 0:
+            nav.append(B("⏮", callback_data="cp:0"))
         if page > 0:
             nav.append(B("◀", callback_data=f"cp:{page - 1}"))
         nav.append(B(f"{page + 1}/{total_pages}", callback_data="noop"))
         if page < total_pages - 1:
             nav.append(B("▶", callback_data=f"cp:{page + 1}"))
+        if total_pages > 2 and page < total_pages - 1:
+            nav.append(B("⏭", callback_data=f"cp:{total_pages - 1}"))
         rows.append(nav)
 
     if multi:
         rows.append([B(f"✅ Done ({len(selected)} selected)", callback_data="sel:done"),
                      B("✖ Exit select", callback_data="sel:off")])
+        if chunk:
+            rows.append([B("🔲 Select / clear page", callback_data="sel:all")])
     else:
         rows.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
                      B("☑️ Select", callback_data="sel:on")])
+        if chunk:
+            rows.append([B(f"📤 Get this page ({len(chunk)})", callback_data="pgget")])
         second = [B("🔍 Search here", callback_data="sh:here")]
         if path != "Root":
             second.append(B("⚙️ Folder options", callback_data="finfo"))

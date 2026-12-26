@@ -75,7 +75,7 @@ The database and its backups live in `/data`.
 |---|---|
 | `/start`, `/menu` | Open the main menu |
 | `/search` | Search file names |
-| `/recent` | The 10 most recently stored files |
+| `/recent` | The 12 most recently stored files |
 | `/trash` | Deleted files that can still be restored |
 | `/stats` | Folder statistics |
 | `/disk` | Disk and archive report image |
@@ -90,7 +90,7 @@ The database and its backups live in `/data`.
 
 - **Store.** Open Store from the menu, navigate to a folder, then send files. The caption becomes the file name. Without a caption, the original file name is used, including its extension.
 - **Inbox.** Any file sent outside Store mode is saved to `Root/Inbox`.
-- **Cards.** In a folder, tap Cards to see one card per file, ten per page. Each card shows the name, type, size, duration and date. Tap Open for details or Retrieve to receive the file.
+- **Browse.** A folder shows a thumbnail sheet, twelve files per page, with one button per file in the same order. Tap a file to open it, use Previous and Next to step through files, or Get this page to receive them all.
 - **Select.** Tap Select, pick files, then Done for bulk actions.
 - **Share.** Open a file and tap Share link. Anyone with the link can open the bot and receive that one file. The link expires after 7 days. You can revoke it from the same screen.
 - **Trash.** Deleting a file or folder moves it to Trash. Restore it from Trash, or delete it for good. Items in Trash older than 30 days are removed by the daily job.

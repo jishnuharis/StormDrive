@@ -8,8 +8,8 @@ from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-PAGE_SIZE = 10
-RECENT_N = 10
+PAGE_SIZE = 12
+RECENT_N = 12
 TRASH_DAYS = 30
 BACKUP_KEEP = 14
 DUPLICATE_WARN = True

@@ -160,7 +160,7 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     return "\n".join(lines), kb
 
 
-def file_panel(rec: dict) -> tuple[str, InlineKeyboardMarkup]:
+def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, InlineKeyboardMarkup]:
     mid = rec["message_id"]
     fav = rec.get("favourite")
     share = "Active 🔗" if rec.get("share_token") else "Off"
@@ -178,7 +178,15 @@ def file_panel(rec: dict) -> tuple[str, InlineKeyboardMarkup]:
         f"{'⭐ Favourite' if fav else '☆ Not marked'}",
         f"🔗 Share link: {share}",
     ]
-    kb = InlineKeyboardMarkup([
+    step: list[B] = []
+    if siblings and len(siblings) > 1 and mid in siblings:
+        at = siblings.index(mid)
+        if at > 0:
+            step.append(B("⏪ Previous", callback_data=f"fi:{siblings[at - 1]}"))
+        step.append(B(f"{at + 1}/{len(siblings)}", callback_data="noop"))
+        if at < len(siblings) - 1:
+            step.append(B("Next ⏩", callback_data=f"fi:{siblings[at + 1]}"))
+    kb = InlineKeyboardMarkup(([step] if step else []) + [
         [B("📤 Retrieve", callback_data=f"get:{mid}"),
          B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
         [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],

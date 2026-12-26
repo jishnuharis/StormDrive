@@ -144,10 +144,10 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     doc = replied.document
     name = (doc.file_name or "").lower()
     if not (name.endswith(".sqlite") or name.endswith(".json")):
-        await update.message.reply_text("The replied file must be a .sqlite or .json backup.")
+        await update.message.reply_text("⚠️ The replied file must be a .sqlite or .json backup.")
         return
     if doc.file_size and doc.file_size > 200 * 1024 * 1024:
-        await update.message.reply_text("That file is too large to restore.")
+        await update.message.reply_text("⚠️ That file is too large to restore.")
         return
     status = await update.message.reply_text("⏳ Downloading and checking the backup...")
     staging = DATA_DIR / "restore-staging.sqlite"
