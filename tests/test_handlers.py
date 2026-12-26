@@ -255,11 +255,7 @@ def test_browse_caption_and_buttons_include_folders_and_controls(bot_env):
     photo, caption, kb = run(cards.build_browse(FakeBot(), store, st))
     buttons = [b.callback_data for row in kb.inline_keyboard for b in row]
     assert any(c.startswith("cd:") for c in buttons)        # folder navigation
-    assert "more" in buttons
-    st["more"] = True
-    kb = run(cards.build_browse(FakeBot(), store, st))[2]
-    extra = [b.callback_data for row in kb.inline_keyboard for b in row]
-    assert "sh:here" in extra and "sel:on" in extra          # search and select
+    assert "sh:here" in buttons and "sel:on" in buttons      # search and select
     assert "menu" in buttons
     assert "Work" in caption or "Root" in caption
 
@@ -345,7 +341,7 @@ async def _noop(replies, text):
     replies.append(text)
 
 
-def test_browse_has_one_button_per_file_up_to_eight(bot_env):
+def test_browse_has_one_button_per_file_up_to_twelve(bot_env):
     import cards
     import handlers
 
@@ -356,5 +352,5 @@ def test_browse_has_one_button_per_file_up_to_eight(bot_env):
     st = handlers.fresh_state()
     _, caption, kb = run(cards.build_browse(FakeBot(), store, st))
     files = [row for row in kb.inline_keyboard if row[0].callback_data.startswith("fi:")]
-    assert len(files) == 8 and all(len(row) == 1 for row in files)
+    assert len(files) == 12 and all(len(row) == 1 for row in files)
     assert len(caption) <= cards.CAPTION_LIMIT

@@ -16,11 +16,12 @@ from telegram import InlineKeyboardButton as B
 from telegram import InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import BadRequest
 
-from config import PAGE_SIZE, THUMB_DIR
+from config import THUMB_DIR
 from media import (
     SHEET_CELL,
     effective_type,
     fetch_thumbnail_bytes,
+    format_bytes,
     render_contact_sheet,
     render_thumbnail,
     thumb_cache_path,
@@ -30,8 +31,8 @@ from views import NEXT_SORT, SORTS, esc, favourites_first, file_label, nav_row, 
 
 log = logging.getLogger(__name__)
 
-SHEET_COLS = 2
-SHEET_PER_PAGE = PAGE_SIZE
+SHEET_COLS = 3
+SHEET_PER_PAGE = SHEET_COLS * 4
 FOLDER_COLS = 2
 NAME_LIMIT = 28
 FOLDER_LABEL_LIMIT = 24
@@ -68,13 +69,20 @@ def sheet_page(items: list, page: int) -> tuple[list, int, int]:
     return items[page * SHEET_PER_PAGE:(page + 1) * SHEET_PER_PAGE], page, total_pages
 
 
-def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int) -> str:
+def _caption(path: str, chunk: list[dict], page: int, total_pages: int, total_files: int, st: dict) -> str:
     summary = f"📄 {total_files} file(s)"
+    size = sum(rec.get("file_size") or 0 for rec in chunk)
+    if size:
+        summary += f" · 📦 {format_bytes(size)} on this page"
     if total_pages > 1:
         summary += f" · page {page + 1} of {total_pages}"
-    lines = [f"📂 <b>{esc(path)}</b>", summary]
+    lines = [f"📂 <b>{esc(path)}</b>", esc(summary), esc(SORTS[st["sort"]])]
     if not chunk:
         lines.append("📭 No files here yet.")
+    elif st.get("multi"):
+        lines.append("☑️ Tap files to select, then press Done.")
+    else:
+        lines.append("👇 Tap a file to open it. Numbers match the pictures.")
     return "\n".join(lines)[:CAPTION_LIMIT]
 
 
@@ -83,20 +91,6 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
     multi = bool(st.get("multi"))
     selected = st.get("selected", set())
     rows: list[list[B]] = undo_rows(st)
-
-    if st.get("more") and not multi:
-        rows = [
-            [B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
-             B("☑️ Select", callback_data="sel:on")],
-            [B("🔍 Search here", callback_data="sh:here")],
-        ]
-        if chunk:
-            rows[1].append(B(f"📤 Get this page ({len(chunk)})", callback_data="pgget"))
-        rows.append([B("➕ New folder", callback_data="newf")])
-        if path != "Root":
-            rows[-1].append(B("⚙️ Folder options", callback_data="finfo"))
-        rows.append([B("◀ Back", callback_data="less"), B("🏠 Main menu", callback_data="menu")])
-        return InlineKeyboardMarkup(rows)
 
     folder_buttons = []
     for idx, name in enumerate(folders):
@@ -121,11 +115,19 @@ def _keyboard(store, path: str, folders: list[str], chunk: list[dict],
                      B("✖ Exit select", callback_data="sel:off")])
         if chunk:
             rows.append([B("🔲 Select / clear page", callback_data="sel:all")])
+    else:
+        rows.append([B(SORTS[st["sort"]], callback_data=f"sort:{NEXT_SORT[st['sort']]}"),
+                     B("☑️ Select", callback_data="sel:on")])
+        if chunk:
+            rows.append([B(f"📤 Get this page ({len(chunk)})", callback_data="pgget")])
+        second = [B("🔍 Search here", callback_data="sh:here")]
+        if path != "Root":
+            second.append(B("⚙️ Folder options", callback_data="finfo"))
+        rows.append(second)
+
     bottom = []
     if path != "Root":
         bottom.append(B("⬆️ Up", callback_data="up"))
-    if not multi:
-        bottom.append(B("⋯ More", callback_data="more"))
     bottom.append(B("🏠 Main menu", callback_data="menu"))
     rows.append(bottom)
     return InlineKeyboardMarkup(rows)
@@ -158,7 +160,7 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
     if st.get("multi"):
         picked = {i for i, rec in enumerate(chunk) if rec["message_id"] in st.get("selected", set())}
     photo = render_contact_sheet(list(thumbs), SHEET_COLS, header=header, empty_text=empty, selected=picked)
-    caption = _caption(path, chunk, page, total_pages, len(files))
+    caption = _caption(path, chunk, page, total_pages, len(files), st)
     keyboard = _keyboard(store, path, folders, chunk, page, total_pages, st)
     return photo, caption, keyboard
 

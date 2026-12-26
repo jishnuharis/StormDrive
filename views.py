@@ -75,33 +75,34 @@ def main_menu(pins: list[str] | None = None) -> InlineKeyboardMarkup:
     pin_rows = [pinned[i:i + 2] for i in range(0, len(pinned), 2)]
     return InlineKeyboardMarkup(pin_rows + [
         [B("📂 Browse", callback_data="m:browse"), B("📥 Store", callback_data="m:store")],
-        [B("🔍 Search", callback_data="m:search"), B("⋯ More", callback_data="m:more")],
-    ])
-
-
-def more_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
         [B("📋 Recent", callback_data="m:recent"), B("⭐ Favourites", callback_data="m:favs")],
-        [B("🗂 By type", callback_data="m:bytype"), B("🔖 Tags", callback_data="m:tags")],
+        [B("🔍 Search", callback_data="m:search"), B("🗂 By type", callback_data="m:bytype")],
+        [B("✏️ Rename", callback_data="m:rename"), B("🗑 Delete", callback_data="m:delete")],
         [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
         [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
-        [B("🧹 Duplicates", callback_data="m:dupes"), B("💾 Disk report", callback_data="m:disk")],
-        [B("◀ Back", callback_data="menu")],
+        [B("🔖 Tags", callback_data="m:tags"), B("🧹 Duplicates", callback_data="m:dupes")],
+        [B("💾 Disk report", callback_data="m:disk")],
     ])
 
 
 def home_text(store) -> str:
     count, size = store.totals()
     folders = len(store.all_folder_paths()) - 1
+    now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p")
     return (
         "📦 <b>Archive Vault</b>\n\n"
         f"📄 Files: <b>{count:,}</b>\n"
         f"📁 Folders: <b>{max(folders, 0):,}</b>\n"
-        f"💾 Stored: <b>{format_bytes(size)}</b>"
+        f"💾 Stored: <b>{format_bytes(size)}</b>\n\n"
+        "📂 One place for everything you want to keep.\n"
+        "🔐 Private Vault\n\n"
+        f"🕐 {now} IST\n\n"
+        "Choose an action:"
     )
 
+
 def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
-    """Folder list for store, move, copy and move-folder. Browse is the photo view in cards.py."""
+    """Folder listing for browse, store, move, copy, rename, delete and select modes."""
     path = normalize_path(st["path"])
     mode = st["mode"]
     folders = store.list_subfolders(path)
@@ -115,13 +116,26 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
     st["page"] = page
 
     rows: list[list[B]] = []
+    selected = st.get("selected", set())
+    multi = mode == "browse" and st.get("multi")
     for kind, item in chunk:
         if kind == "folder":
             idx = folders.index(item)
             count = store.tree_file_count(normalize_path(f"{path}/{item}"))
             rows.append([B(f"📁 {item} ({count})", callback_data=f"cd:{idx}")])
-        else:  # files are shown for context only
-            rows.append([B(file_label(item), callback_data="noop")])
+        else:
+            rec = item
+            mid = rec["message_id"]
+            if multi:
+                rows.append([B(file_label(rec, True, mid in selected), callback_data=f"sel:{mid}")])
+            elif mode == "browse":
+                rows.append([B(file_label(rec), callback_data=f"fi:{mid}")])
+            elif mode == "rename":
+                rows.append([B(file_label(rec), callback_data=f"ren:{mid}")])
+            elif mode == "delete":
+                rows.append([B(file_label(rec), callback_data=f"del:{mid}")])
+            else:  # store / move / copy / movefolder show files without acting on them
+                rows.append([B(file_label(rec), callback_data="noop")])
 
     nav = nav_row(page, total_pages)
     if nav:
@@ -140,30 +154,40 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
         src = st.get("src_folder", "")
         if path != normalize_path(src) and not path.startswith(normalize_path(src) + "/"):
             top.append([B("📁 Move folder here", callback_data="act:here")])
+    elif mode == "rename":
+        if path != "Root":
+            top.append([B("✏️ Rename this folder", callback_data="rdir")])
+        header_lines.append("✏️ Tap a file to rename it, or open a folder.")
+    elif mode == "delete":
+        if path != "Root":
+            top.append([B("🗑 Delete this folder and everything in it", callback_data="dtree")])
+        header_lines.append("🗑 Tap a file to move it to Trash, or open a folder.")
+
     if mode in ("store", "move", "copy"):
         st["recents"] = [p for p in store.recent_folders() if p != path]
         for i, p in enumerate(st["recents"]):
             top.append([B(f"🕘 {format_breadcrumb(p)}"[:60], callback_data=f"rf:{i}")])
 
-    top.append([B("➕ New folder", callback_data="newf")])
+    if mode in ("store", "browse", "move", "copy", "movefolder"):
+        top.append([B("➕ New folder", callback_data="newf")])
     bottom = [B("🏠 Main menu", callback_data="menu")]
     if path != "Root":
         bottom.insert(0, B("⬆️ Up", callback_data="up"))
 
     kb = InlineKeyboardMarkup(undo_rows(st) + rows + top + [bottom])
     titles = {
-        "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
-        "movefolder": "📁 Move folder to",
+        "browse": "📂 Browse", "store": "📥 Store", "move": "📂 Move to", "copy": "📋 Copy to",
+        "movefolder": "📁 Move folder to", "rename": "✏️ Rename", "delete": "🗑 Delete",
     }
     count_line = f"📁 {len(folders)} folder(s) · 📄 {len(files)} file(s)"
-    lines = [f"<b>{esc(titles[mode])}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
+    lines = [f"<b>{esc(titles.get(mode, '📂 Browse'))}</b>: {esc(format_breadcrumb(path))}", esc(count_line)]
     lines.extend(esc(x) for x in header_lines)
     if not folders and not files:
         lines.append("<i>This folder is empty.</i>")
     return "\n".join(lines), kb
 
 
-def file_panel(rec: dict, siblings: list[int] | None = None, more: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+def file_panel(rec: dict, siblings: list[int] | None = None) -> tuple[str, InlineKeyboardMarkup]:
     mid = rec["message_id"]
     fav = rec.get("favourite")
     expires = rec.get("share_expires_at")
@@ -195,22 +219,16 @@ def file_panel(rec: dict, siblings: list[int] | None = None, more: bool = False)
         lines.append("🔖 " + esc(" ".join(f"#{t}" for t in rec["tags"].split(","))))
     if rec.get("note"):
         lines.append(f"📝 {esc(rec['note'])}")
-    if more:
-        rows = [
-            [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
-            [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
-            [B("🔖 Tags", callback_data=f"tag:{mid}"), B("📝 Note", callback_data=f"note:{mid}")],
-            [B("📂 Open folder", callback_data=f"of:{mid}"), B("🗑 Move to Trash", callback_data=f"del:{mid}")],
-            [B("◀ Back", callback_data=f"fi:{mid}"), B("🏠 Main menu", callback_data="menu")],
-        ]
-    else:
-        rows = ([step] if step else []) + [
-            [B("📤 Retrieve", callback_data=f"get:{mid}"),
-             B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
-            [B("🔗 Share", callback_data=f"share:{mid}"), B("⋯ More", callback_data=f"fm:{mid}")],
-            [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
-        ]
-    kb = InlineKeyboardMarkup(rows)
+    kb = InlineKeyboardMarkup(([step] if step else []) + [
+        [B("📤 Retrieve", callback_data=f"get:{mid}"),
+         B("☆ Unfavourite" if fav else "⭐ Favourite", callback_data=f"fav:{mid}:{0 if fav else 1}")],
+        [B("✏️ Rename", callback_data=f"ren:{mid}"), B("🏷 Set type", callback_data=f"typ:{mid}")],
+        [B("📋 Copy", callback_data=f"cpy:{mid}"), B("🔀 Move", callback_data=f"mov:{mid}")],
+        [B("🔖 Tags", callback_data=f"tag:{mid}"), B("📝 Note", callback_data=f"note:{mid}")],
+        [B("📂 Open folder", callback_data=f"of:{mid}"), B("🔗 Share", callback_data=f"share:{mid}")],
+        [B("🗑 Move to Trash", callback_data=f"del:{mid}")],
+        [B("◀ Back", callback_data="back"), B("🏠 Main menu", callback_data="menu")],
+    ])
     return "\n".join(lines), kb
 
 
@@ -315,7 +333,7 @@ def type_menu(prefix: str, extra_cb: str | None = None) -> InlineKeyboardMarkup:
 
 
 def bytype_menu() -> tuple[str, InlineKeyboardMarkup]:
-    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt", extra_cb="m:more")
+    return "🗂 <b>Browse by type</b>\nChoose a type.", type_menu("bt", extra_cb="menu")
 
 
 def multi_panel(recs: list[dict]) -> tuple[str, InlineKeyboardMarkup]:

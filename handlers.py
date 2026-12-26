@@ -44,7 +44,7 @@ def fresh_state() -> dict:
         "results": [], "rtitle": "", "rextra": None, "rpage": 0,
         "rq": "", "rdays": 0, "rhere": None,
         "ret": "list", "storage": "Root", "schildren": [], "tpage": 0,
-        "undo": None, "more": False, "recents": [], "tags": [], "batch": None,
+        "undo": None, "recents": [], "tags": [], "batch": None,
     }
 
 
@@ -93,7 +93,7 @@ async def show_results(ctx, query, chat_id: int, st: dict) -> None:
     await render(ctx, query, chat_id, text, kb)
 
 
-async def show_panel(ctx, query, chat_id: int, mid: int, more: bool = False) -> None:
+async def show_panel(ctx, query, chat_id: int, mid: int) -> None:
     store: Store = ctx.bot_data["store"]
     rec = store.get_file(mid)
     if rec is None or rec.get("deleted_at"):
@@ -104,7 +104,7 @@ async def show_panel(ctx, query, chat_id: int, mid: int, more: bool = False) -> 
         siblings = [r["message_id"] for r in st["results"]]
     else:
         siblings = st["view_ids"]
-    text, kb = views.file_panel(rec, siblings, more)
+    text, kb = views.file_panel(rec, siblings)
     await render(ctx, query, chat_id, text, kb)
 
 
@@ -311,13 +311,6 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
 
     if data == "noop":
         return
-    st["more"] = data == "more"  # any other button closes the Browse "More" menu
-    if data in ("more", "less"):
-        await show_listing(context, query, chat_id, st)
-        return
-    if data.startswith("fm:"):
-        await show_panel(context, query, chat_id, int(data[3:]), more=True)
-        return
     undo = st.get("undo")
     st["undo"] = None  # Undo is offered only on the screen right after a delete.
     if data == "undo":
@@ -434,7 +427,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data.startswith("typ:"):
         mid = int(data[4:])
         await render(context, query, chat_id, "🏷 Choose a type for this file.",
-                     views.type_menu(f"st:{mid}", extra_cb=f"fm:{mid}"))
+                     views.type_menu(f"st:{mid}", extra_cb=f"fi:{mid}"))
         return
     if data.startswith("st:"):
         _, mid, t = data.split(":")
@@ -449,14 +442,14 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         st.update(pending="rename_file", pending_data=mid)
         await render(context, query, chat_id,
                      f"Send the new name for <b>{views.esc(rec['filename'])}</b>.",
-                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fm:{mid}")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
         return
     if data.startswith("del:"):
         mid = int(data[4:])
         if _trash_one(store, mid):
             st["undo"] = {"ids": [mid], "folders": []}
             await query.answer("🗑 Moved to Trash.")
-        if st.get("ret") == "results":
+        if st["mode"] == "browse" and st.get("ret") == "results":
             await show_results(context, query, chat_id, st)
         else:
             await show_listing(context, query, chat_id, st)
@@ -606,7 +599,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         ask = ("🔖 Send tags separated by commas, for example college, receipts."
                if kind == "tag" else "📝 Send a note for this file.")
         await render(context, query, chat_id, f"{ask}\nSend - to clear.",
-                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fm:{mid}")]]))
+                     InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
         return
     if data.startswith("tg:"):
         idx = int(data[3:])
@@ -713,14 +706,14 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         await show_storage(context, query, chat_id, st)
         return
 
+    if data.startswith("bd:"):  # reserved for future buttons
+        return
     log.warning("unhandled callback: %s", data)
 
 
 async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
     store: Store = ctx.bot_data["store"]
-    if key == "more":
-        await render(ctx, query, chat_id, "⋯ <b>More</b>\nChoose an action.", views.more_menu())
-    elif key in ("browse", "store"):
+    if key in ("browse", "store", "rename", "delete"):
         st.update(mode=key, path="Root", page=0, cpage=0, multi=False, selected=set(),
                   src_ids=[], pending=None, ret="list")
         await show_listing(ctx, query, chat_id, st)
