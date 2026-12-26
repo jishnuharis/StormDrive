@@ -76,6 +76,7 @@ def render_disk_report(data: dict | None) -> bytes:
     top5 = list(d.get("top5") or [])[:5]
     db_files = list(d.get("db_files") or [])
     health = list(d.get("backup_health") or [])
+    ages = list(d.get("backup_ages") or [])
     history = list(d.get("size_history") or [])
 
     f10 = _load_font(10)
@@ -188,6 +189,25 @@ def render_disk_report(data: dict | None) -> bytes:
             right_text(W - PAD - _u(12), fy, format_bytes(size or 0), font=f10, fill=ACCENT)
         cy += h + GAP
 
+    # Trash, duplicates, sharing, organisation
+    if "trash_count" in d:
+        lines = [
+            ("Trash", f"{_as_int(d.get('trash_count'))} files, {format_bytes(_as_int(d.get('trash_size')))}, "
+                      f"{_as_int(d.get('trash_soon'))} due within 7 days"),
+            ("Duplicates", f"{_as_int(d.get('dup_count'))} extra copies, {format_bytes(_as_int(d.get('dup_size')))}"),
+            ("Active links", f"{_as_int(d.get('file_links'))} file, {_as_int(d.get('folder_links'))} folder"),
+            ("Organised", f"{_as_int(d.get('tagged'))} tagged, {_as_int(d.get('noted'))} with notes, "
+                          f"{_as_int(d.get('pinned'))} pinned folders"),
+        ]
+        h = (30 + 19 * len(lines)) * SCALE
+        rrect(PAD, cy, W - PAD, cy + h)
+        text(PAD + _u(12), cy + _u(9), "Archive details", fill=TEXT3)
+        for idx, (label, value) in enumerate(lines):
+            ly = cy + _u(26) + idx * _u(19)
+            text(PAD + _u(12), ly, label, font=f10, fill=TEXT2)
+            right_text(W - PAD - _u(12), ly, value, font=f10, fill=TEXT1)
+        cy += h + GAP
+
     # Oldest / newest
     h = _u(64)
     rrect(PAD, cy, W - PAD, cy + h)
@@ -230,13 +250,17 @@ def render_disk_report(data: dict | None) -> bytes:
         rrect(bx2, cy + _u(34), bx2 + pill_w, cy + _u(54), r=_u(6), fill=bg2)
         dot_x = bx2 + pill_w // 2 - _u(4)
         draw.ellipse([dot_x, cy + _u(40), dot_x + _u(8), cy + _u(48)], fill=colour)
-        label_x = bx2 + pill_w // 2 - _u(10)
-        text(label_x, cy + _u(22), f"B.{i + 1}", font=f10, fill=TEXT3)
+        age = str(ages[i]) if i < len(ages) else "empty"
+        text(bx2 + (pill_w - int(draw.textlength(age, font=f10))) // 2, cy + _u(22), age, font=f10, fill=TEXT3)
     ok_count = health.count("ok")
-    issues = [f"backup {i + 1} {s}" for i, s in enumerate(health) if s != "ok"]
-    summary = f"{ok_count} of {len(health)} healthy"
-    if issues:
-        summary += ": " + ", ".join(issues)
+    bad = health.count("corrupt")
+    saved = ok_count + bad
+    if not saved:
+        summary = "No backups yet. Tap Back up now."
+    else:
+        summary = f"{ok_count} of {saved} saved backups healthy, newest on the left"
+        if bad:
+            summary += f", {bad} corrupt"
     text(PAD + _u(12), cy + _u(58), summary, font=f10, fill=TEXT3)
     cy += h + GAP
 

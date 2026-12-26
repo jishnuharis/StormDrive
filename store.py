@@ -605,6 +605,10 @@ class Store:
         with self._tx() as c:
             c.execute("DELETE FROM folder_shares WHERE path = ?", (normalize_path(path),))
 
+    def count_folder_shares(self) -> int:
+        rows = self._query("SELECT COUNT(*) AS n FROM folder_shares WHERE expires_at > ?", (now_ist_iso(),))
+        return rows[0]["n"]
+
     def tree_files(self, path: str) -> list[dict]:
         return sorted(self._tree_live_files(path), key=lambda f: (f["folder"], f["filename"].lower()))
 

@@ -14,7 +14,7 @@ from telegram.error import BadRequest, RetryAfter
 from telegram.ext import ContextTypes
 
 import views
-from archive import disk_command, send_disk_report
+from archive import disk_command, send_backup, send_disk_report
 from cards import clear_cards, show_browse
 from config import ARCHIVE_CHAT_ID, IST, OWNER_ID, PAGE_SIZE, RECENT_N
 from media import (
@@ -366,6 +366,12 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
             await show_trash(context, query, chat_id, st)
         else:
             await show_listing(context, query, chat_id, st)
+        return
+    if data == "bknow":
+        count, _ = store.totals()
+        await send_backup(context.bot, store, "manual",
+                          f"🗄 Manual backup: {count} file(s). Reply to this file with /restore to restore it.")
+        await query.answer("🗄 Backup sent to your DM.")
         return
     if data == "pgget":
         start = st["cpage"] * PAGE_SIZE

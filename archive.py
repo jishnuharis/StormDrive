@@ -7,11 +7,11 @@ import os
 import shutil
 import sqlite3
 import time
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, timedelta
 from pathlib import Path
 
 import psutil
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 
@@ -44,23 +44,30 @@ def make_snapshot(store: Store, label: str = "auto") -> Path:
 
 
 def prune_backups() -> None:
-    files = sorted(BACKUP_DIR.glob("stormdrive-auto-*.sqlite"), key=lambda p: p.stat().st_mtime)
-    for old in files[:-BACKUP_KEEP]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
+    for label in ("auto", "manual"):
+        files = sorted(BACKUP_DIR.glob(f"stormdrive-{label}-*.sqlite"), key=lambda p: p.stat().st_mtime)
+        for old in files[:-BACKUP_KEEP]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
+
+def snapshots() -> list[Path]:
+    """Automatic and manual snapshots, newest first."""
+    files = [p for label in ("auto", "manual") for p in BACKUP_DIR.glob(f"stormdrive-{label}-*.sqlite")]
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
 def backup_health() -> list[str]:
-    """Health of the most recent automatic snapshots, newest first."""
-    files = sorted(BACKUP_DIR.glob("stormdrive-auto-*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True)
-    status = []
-    for p in files[:5]:
-        status.append("ok" if _is_valid_sqlite(p) else "corrupt")
-    while len(status) < 5:
-        status.append("missing")
-    return status
+    """Health of the five most recent snapshots. "missing" marks a slot not yet filled."""
+    status = ["ok" if _is_valid_sqlite(p) else "corrupt" for p in snapshots()[:5]]
+    return status + ["missing"] * (5 - len(status))
+
+
+def backup_ages() -> list[str]:
+    now = time.time()
+    return [format_ago(int(now - p.stat().st_mtime)) for p in snapshots()[:5]]
 
 
 def _is_valid_sqlite(path: Path) -> bool:
@@ -106,7 +113,28 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("daily job failed")
 
 
+async def send_backup(bot, store: Store, label: str, caption: str) -> None:
+    """Take a snapshot and send it to the owner's DM, the copy that survives a lost disk."""
+    snap = make_snapshot(store, label)
+    with open(snap, "rb") as fh:
+        await bot.send_document(chat_id=OWNER_ID, document=fh, filename=snap.name, caption=caption)
+
+
+async def catch_up_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Back up shortly after startup if the last day has no snapshot (a missed 03:00 run)."""
+    store: Store = context.bot_data["store"]
+    newest = snapshots()[:1]
+    count, _ = store.totals()
+    if not count or (newest and time.time() - newest[0].stat().st_mtime < 24 * 3600):
+        return
+    try:
+        await send_backup(context.bot, store, "auto", f"🗄 Catch-up backup: {count} file(s).")
+    except Exception:
+        log.exception("catch-up backup failed")
+
+
 def register_jobs(app) -> None:
+    app.job_queue.run_once(catch_up_job, when=30, name="catch-up-backup")
     app.job_queue.run_daily(daily_job, time=dtime(3, 0, tzinfo=IST), name="daily-maintenance")
 
 
@@ -195,6 +223,29 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 # /disk
 # ---------------------------------------------------------------------------
 
+def archive_details(store: Store, files: list[dict]) -> dict:
+    """Trash, duplicate, sharing and organisation figures for the report."""
+    from config import TRASH_DAYS
+
+    trash = store.list_trash()
+    soon = (datetime.now(IST) - timedelta(days=TRASH_DAYS - 7)).isoformat(timespec="seconds")
+    extras = [f for group in store.duplicate_groups() for f in group[1:]]
+    now = datetime.now(IST).isoformat(timespec="seconds")
+    return {
+        "trash_count": len(trash),
+        "trash_size": sum(f.get("file_size") or 0 for f in trash),
+        "trash_soon": sum(1 for f in trash if f["deleted_at"] < soon),
+        "dup_count": len(extras),
+        "dup_size": sum(f.get("file_size") or 0 for f in extras),
+        "file_links": sum(1 for f in files if f.get("share_token")
+                          and (not f.get("share_expires_at") or f["share_expires_at"] > now)),
+        "folder_links": store.count_folder_shares(),
+        "tagged": sum(1 for f in files if f.get("tags")),
+        "noted": sum(1 for f in files if f.get("note")),
+        "pinned": len(store.pins()),
+    }
+
+
 def disk_data(store: Store) -> dict:
     import shutil as _sh
 
@@ -249,6 +300,8 @@ def disk_data(store: Store) -> dict:
         "db_files": db_files,
         "last_save_str": format_ago(int(time.time() - last_save)) if last_save else "n/a",
         "backup_health": backup_health(),
+        "backup_ages": backup_ages(),
+        **archive_details(store, files),
         "db_path_env": os.environ.get("DB_PATH"),
         "timestamp": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
         "size_history": store.size_history(30),
@@ -264,7 +317,13 @@ async def send_disk_report(message, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     store: Store = context.bot_data["store"]
     png = render_disk_report(disk_data(store))
-    await message.reply_photo(photo=io.BytesIO(png), caption="💾 Disk report")
+    await message.reply_photo(
+        photo=io.BytesIO(png), caption="💾 Disk report",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("🗄 Back up now", callback_data="bknow"),
+            InlineKeyboardButton("🏠 Main menu", callback_data="menu"),
+        ]]),
+    )
 
 
 # ---------------------------------------------------------------------------
