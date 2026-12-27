@@ -224,7 +224,7 @@
     const fl = $("folders");
     fl.innerHTML = "";
     folders.forEach((f) => fl.appendChild(
-      folderTile(f.name, `${f.count} files${f.size ? " · " + fmtSize(f.size) : ""}`, () => loadFolder(f.path))));
+      selectableFolder(f)));
     $("folders-wrap").hidden = folders.length === 0;
   }
 
@@ -247,8 +247,38 @@
     const sub = [fmtSize(f.size), f.tags && f.tags.length ? "#" + f.tags[0] : ""].filter(Boolean).join("  ");
     card.append(thumb, tick, h("div", { className: "meta", text: f.name }), h("div", { className: "meta sub", text: sub }));
 
-    card.addEventListener("pointerdown", () => {
+    let from = null, moved = 0;
+    const settle = () => { from = null; moved = 0; card.style.transform = ""; delete card.dataset.swipe; };
+    card.addEventListener("pointermove", (e) => {
+      if (!from) return;
+      const dx = e.clientX - from[0];
+      if (!moved && (Math.abs(dx) < 14 || Math.abs(dx) < 2 * Math.abs(e.clientY - from[1]))) return;
       clearTimeout(pressTimer);
+      moved = dx;
+      card.style.transform = `translateX(${Math.max(-120, Math.min(120, dx))}px)`;
+      card.dataset.swipe = dx < 0 ? "trash" : "fav";
+    });
+    card.addEventListener("pointerup", async () => {
+      const dx = moved;
+      settle();
+      if (!dx) return;
+      suppressClick = true;
+      if (dx < -90) trashOne(f.id);
+      if (dx > 90) {
+        try {
+          await postJson("/api/favourite", { id: f.id, on: !f.favourite });
+          setStatus(f.favourite ? "Removed from favourites." : "Added to favourites.");
+          reload();
+        } catch (e) { showError(e); }
+      }
+    });
+    card.addEventListener("pointercancel", settle);
+
+    card.addEventListener("pointerdown", (e) => {
+      clearTimeout(pressTimer);
+      suppressClick = false;
+      const list = document.documentElement.dataset.view === "list";
+      from = e.pointerType === "touch" && list && !state.selecting ? [e.clientX, e.clientY] : null;
       pressTimer = setTimeout(() => {
         suppressClick = true;
         buzz();
@@ -299,6 +329,7 @@
   async function loadFolder(path) {
     const seq = ++listSeq;
     if (state.path !== path || state.mode !== "folder") endSelecting();
+    clearFolders();
     state.mode = "folder";
     state.path = path;
     state.query = "";
@@ -401,6 +432,43 @@
       renderFiles(data.files, false);
     } catch (e) { if (seq === listSeq) showError(e); }
     finally { if (loadingMore === seq) loadingMore = 0; }
+  }
+
+  const pickedFolders = new Set();
+  function selectableFolder(f) {
+    let timer = 0, held = false;
+    const tile = folderTile(f.name, `${f.count} files${f.size ? " · " + fmtSize(f.size) : ""}`, () => {
+      if (held) { held = false; return; }
+      if (pickedFolders.size) toggleFolder(f.path, tile); else loadFolder(f.path);
+    });
+    tile.addEventListener("pointerdown", () => {
+      held = false;
+      timer = setTimeout(() => { held = true; buzz(); endSelecting(); toggleFolder(f.path, tile); }, LONG_PRESS_MS);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => tile.addEventListener(ev, () => clearTimeout(timer)));
+    tile.addEventListener("contextmenu", (e) => e.preventDefault());
+    return tile;
+  }
+  function toggleFolder(path, tile) {
+    if (pickedFolders.has(path)) pickedFolders.delete(path); else pickedFolders.add(path);
+    tile.classList.toggle("picked", pickedFolders.has(path));
+    $("folder-bar").hidden = !pickedFolders.size;
+    $("folder-picked").textContent = `${pickedFolders.size} folder(s)`;
+  }
+  function clearFolders() {
+    pickedFolders.clear();
+    document.querySelectorAll(".folder.picked").forEach((t) => t.classList.remove("picked"));
+    $("folder-bar").hidden = true;
+  }
+  async function actOnFolders(url, question) {
+    const paths = [...pickedFolders];
+    if (question && !(await confirmBox(`${question}\n${paths.map((p) => p.split("/").pop()).join(", ")}`.slice(0, 250)))) return;
+    try {
+      for (const path of paths) await postJson(url, { path });
+      setStatus("Done.");
+    } catch (e) { showError(e); }
+    clearFolders();
+    reload();
   }
 
   function reload() {
@@ -1422,6 +1490,11 @@
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
   pullToRefresh();
+  $("folder-pin").addEventListener("click", () => actOnFolders("/api/pin"));
+  $("folder-trash").addEventListener("click", () => actOnFolders("/api/folder/trash", "Move these folders and everything in them to Trash?"));
+  $("folder-cancel").addEventListener("click", clearFolders);
+  $("tabs").addEventListener("click", clearFolders);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") clearFolders(); });
   Object.assign(ICONS, {
     play: "M8 5l11 7-11 7z", share: "M12 15V4m-4 4l4-4 4 4M5 13v7h14v-7",
     download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
@@ -1437,11 +1510,27 @@
     searchTimer = setTimeout(searchNow, 300);
   });
   const recent = () => { try { return JSON.parse(pref("searches")) || []; } catch (e) { return []; } };
-  const history = h("datalist", { id: "recent-searches" });
-  const drawHistory = () => history.replaceChildren(...recent().map((v) => h("option", { value: v })));
-  document.body.appendChild(history);
-  $("q").setAttribute("list", "recent-searches");
-  drawHistory();
+  const suggest = h("div", { className: "menu suggest", hidden: "" });
+  suggest.hidden = true;
+  $("q").closest(".row").after(suggest);
+  let folderPaths = [];
+  const drawHistory = () => {
+    const typed = $("q").value.trim().toLowerCase();
+    const item = (text, run) => h("button", { text, on: { pointerdown: (e) => e.preventDefault(), click: run } });
+    const rows = recent().filter((v) => v.toLowerCase().includes(typed))
+      .map((v) => item(v, () => { $("q").value = v; searchNow(); $("q").blur(); }));
+    if (typed) rows.push(...folderPaths.filter((p) => p !== "Root" && p.split("/").pop().toLowerCase().includes(typed)).slice(0, 4)
+      .map((p) => item("Folder: " + p.split("/").slice(1).join(" › "), () => { $("q").value = ""; $("q").blur(); loadFolder(p); })));
+    else if (rows.length) rows.push(item("Clear recent searches", () => { pref("searches", "[]"); drawHistory(); }));
+    suggest.replaceChildren(...rows);
+    suggest.hidden = !rows.length || document.activeElement !== $("q");
+  };
+  $("q").addEventListener("focus", async () => {
+    drawHistory();
+    try { folderPaths = (await (await api("/api/folders")).json()).folders; drawHistory(); } catch (e) { /* suggestions are optional */ }
+  });
+  $("q").addEventListener("input", drawHistory);
+  $("q").addEventListener("blur", () => { suggest.hidden = true; });
   $("q").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     const q = e.target.value.trim();
