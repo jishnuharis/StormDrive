@@ -73,6 +73,7 @@ MAX_QUERY = 200
 MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
 MAX_UPLOAD = 50 * 1000 * 1000  # the Bot API's limit for files a bot sends
+UPLOAD_FORM_ALLOWANCE = 1_000_000  # room for multipart headers around the file
 SHARE_HOURS = (1, 24, 168)
 SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type", "modified")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
@@ -282,6 +283,31 @@ READ_PER_MINUTE = 600  # a folder page loads one thumbnail per file, so this mus
 WRITE_PER_MINUTE = 60
 
 
+def _folder_payload(store: Store, path: str, sort: str, chosen: str,
+                    offset: int, limit: int) -> dict:
+    """The JSON for one folder page. Blocking: call it through asyncio.to_thread."""
+    totals = store.child_totals(path)
+    folders = []
+    for name in store.list_subfolders(path):
+        child = normalize_path(f"{path}/{name}")
+        count, size = totals.get(child, (0, 0))
+        folders.append({"name": name, "path": child, "count": count, "size": size})
+    folders.sort(key=lambda f: f["name"].lower())
+    if sort in ("size", "smallest"):
+        folders.sort(key=lambda f: f["size"], reverse=sort == "size")
+    matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort in ("smallest", "type") else sort)]
+    matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+    if sort == "smallest":
+        matching = _smallest_first(matching)
+    elif sort == "type":
+        matching = _by_type(matching)
+    page = matching[offset:offset + limit]
+    return {
+        "path": path, "folders": folders, "files": page, "total": len(matching),
+        "has_more": offset + limit < len(matching), "offset": offset,
+    }
+
+
 def build_web_app(bot, store: Store, username: str,
                   bot_token: str = BOT_TOKEN, owner_id: int = OWNER_ID,
                   read_per_minute: int = READ_PER_MINUTE,
@@ -322,25 +348,10 @@ def build_web_app(bot, store: Store, username: str,
         if sort not in SORTS:
             sort = "newest"
         offset, limit, chosen = _page_args(request.query)
-        folders = []
-        for name in store.list_subfolders(path):
-            child = normalize_path(f"{path}/{name}")
-            folders.append({"name": name, "path": child, "count": store.tree_file_count(child),
-                            "size": store.tree_size(child)})
-        folders.sort(key=lambda f: f["name"].lower())
-        if sort in ("size", "smallest"):
-            folders.sort(key=lambda f: f["size"], reverse=sort == "size")
-        matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort in ("smallest", "type") else sort)]
-        matching = [f for f in matching if _matches_filter(f["type"], chosen)]
-        if sort == "smallest":
-            matching = _smallest_first(matching)
-        elif sort == "type":
-            matching = _by_type(matching)
-        page = matching[offset:offset + limit]
-        return web.json_response({
-            "path": path, "folders": folders, "files": page, "total": len(matching),
-            "has_more": offset + limit < len(matching), "offset": offset,
-        })
+        # Database work runs in a thread so a large folder does not stall the event loop.
+        payload = await asyncio.to_thread(
+            _folder_payload, store, path, sort, chosen, offset, limit)
+        return web.json_response(payload)
 
     async def folders(_request):
         return web.json_response({"folders": sorted(store.all_folder_paths())})
@@ -810,6 +821,9 @@ def build_web_app(bot, store: Store, username: str,
         folder = _safe_path(request.query.get("folder", "Root"))
         if folder is None or not store.folder_exists(folder):
             return _bad("That folder does not exist.", 404)
+        # Refuse oversized requests from the header, before any of the body is read into memory.
+        if request.content_length and request.content_length > MAX_UPLOAD + UPLOAD_FORM_ALLOWANCE:
+            return _bad("Files over 50 MB must be sent in the chat.", 413)
         part = await (await request.multipart()).next()
         name = _clean_name(getattr(part, "filename", None))
         if name is None:

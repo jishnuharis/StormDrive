@@ -537,6 +537,28 @@ class Store:
     def tree_size(self, path: str) -> int:
         return sum((f["file_size"] or 0) for f in self._tree_live_files(path))
 
+    def child_totals(self, path: str) -> dict[str, tuple[int, int]]:
+        """Count and size of live files under each direct subfolder of ``path``.
+
+        One query for the whole folder, instead of two per subfolder.
+        Keys are normalised child paths, such as ``Root/Photos``.
+        """
+        path = normalize_path(path)
+        rows = self._query(
+            "SELECT folder, COALESCE(file_size, 0) AS size FROM files "
+            f"WHERE deleted_at IS NULL AND {_folder_prefix_clause()}",
+            (path, len(path) + 1, path + "/"),
+        )
+        totals: dict[str, tuple[int, int]] = {}
+        for row in rows:
+            folder = row["folder"]
+            if folder == path or len(folder) <= len(path) + 1:
+                continue  # a file directly in this folder, not in a subfolder
+            child = normalize_path(f"{path}/{folder[len(path) + 1:].split('/', 1)[0]}")
+            count, size = totals.get(child, (0, 0))
+            totals[child] = (count + 1, size + row["size"])
+        return totals
+
     def type_sizes(self, path: str) -> dict[str, int]:
         sizes: dict[str, int] = {}
         for f in self._tree_live_files(path):

@@ -126,14 +126,15 @@
     }
   }
   let toastTimer = 0;
-  function toast(text, label, run) {
+  // sticky: stays until its button is pressed (used for errors).
+  function toast(text, label, run, sticky = false) {
     let box = $("toast");
-    if (!box) { box = h("div", { id: "toast", role: "status" }); document.body.append(box); }
+    if (!box) { box = h("div", { id: "toast", role: "status", "aria-live": "assertive" }); document.body.append(box); }
     clearTimeout(toastTimer);
     box.replaceChildren(h("span", { text }));
     if (label) box.append(h("button", { text: label, on: { click: () => { box.hidden = true; run(); } } }));
     box.hidden = false;
-    toastTimer = setTimeout(() => { box.hidden = true; }, label ? 8000 : 3500);
+    if (!sticky) toastTimer = setTimeout(() => { box.hidden = true; }, label ? 8000 : 3500);
   }
   function offerUndo(text, ids) {
     toast(text, "Undo", async () => {
@@ -144,7 +145,11 @@
     });
   }
 
-  function showError(e) { setStatus(e.message || "Something went wrong."); }
+  // Errors stay on screen until the person dismisses them, so a failed action cannot be missed.
+  function showError(e) {
+    setStatus("");  // clear any "Loading..." left behind by the failed request
+    toast(e.message || "Something went wrong.", "Dismiss", () => {}, true);
+  }
 
   function releaseThumbs() {
     thumbUrls.forEach((u) => URL.revokeObjectURL(u));
@@ -275,21 +280,21 @@
 
     let from = null, moved = 0;
     const settle = () => { from = null; moved = 0; card.style.transform = ""; delete card.dataset.swipe; };
+    // Swipe right to favourite. Swiping left does nothing: trashing is always an explicit action.
     card.addEventListener("pointermove", (e) => {
       if (!from) return;
-      const dx = e.clientX - from[0];
-      if (!moved && (Math.abs(dx) < 14 || Math.abs(dx) < 2 * Math.abs(e.clientY - from[1]))) return;
+      const dx = Math.max(0, e.clientX - from[0]);
+      if (!moved && (dx < 14 || dx < 2 * Math.abs(e.clientY - from[1]))) return;
       clearTimeout(pressTimer);
       moved = dx;
-      card.style.transform = `translateX(${Math.max(-120, Math.min(120, dx))}px)`;
-      card.dataset.swipe = dx < 0 ? "trash" : "fav";
+      card.style.transform = `translateX(${Math.min(120, dx)}px)`;
+      card.dataset.swipe = "fav";
     });
     card.addEventListener("pointerup", async () => {
       const dx = moved;
       settle();
       if (!dx) return;
       suppressClick = true;
-      if (dx < -90) trashOne(f.id);
       if (dx > 90) {
         try {
           await postJson("/api/favourite", { id: f.id, on: !f.favourite });
@@ -1530,11 +1535,16 @@
   dock.append($("bar"), $("folder-bar"), $("mini"));
   document.body.append(dock);
   new ResizeObserver(() => document.documentElement.style.setProperty("--dock", `${dock.offsetHeight}px`)).observe(dock);
+  // The class, not a :has() selector, hides the tabs while the sheet is open: older WebViews lack :has().
+  function setToolsOpen(open) {
+    $("folder-tools").hidden = !open;
+    document.body.classList.toggle("tools-open", open);
+    $("tools-btn").setAttribute("aria-expanded", String(open));
+  }
   document.addEventListener("click", (e) => {
     const sheet = $("folder-tools");
     if (sheet.hidden || e.target.closest("#tools-btn") || (e.target.closest("#folder-tools") && !e.target.closest("button"))) return;
-    sheet.hidden = true;
-    $("tools-btn").setAttribute("aria-expanded", "false");
+    setToolsOpen(false);
   });
   $("folder-pin").addEventListener("click", () => actOnFolders("/api/pin"));
   $("folder-trash").addEventListener("click", () => actOnFolders("/api/folder/trash", "Move these folders and everything in them to Trash?"));
@@ -1545,11 +1555,7 @@
     play: "M8 5l11 7-11 7z", share: "M12 15V4m-4 4l4-4 4 4M5 13v7h14v-7",
     download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
   });
-  $("tools-btn").addEventListener("click", () => {
-    const tools = $("folder-tools");
-    tools.hidden = !tools.hidden;
-    $("tools-btn").setAttribute("aria-expanded", String(!tools.hidden));
-  });
+  $("tools-btn").addEventListener("click", () => setToolsOpen($("folder-tools").hidden));
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
     clearTimeout(searchTimer);
