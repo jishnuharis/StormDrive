@@ -33,6 +33,8 @@
     Object.entries(props || {}).forEach(([key, value]) => {
       if (key === "text") node.textContent = value;
       else if (key === "on") Object.entries(value).forEach(([ev, fn]) => node.addEventListener(ev, fn));
+      // Set styles through the CSSOM: a style attribute is refused by the page's style-src 'self' policy.
+      else if (key === "style") node.style.cssText = value;
       else if (key === "value") node.value = value;
       else if (key === "checked") node.checked = !!value;
       else if (key === "className") node.className = value;
