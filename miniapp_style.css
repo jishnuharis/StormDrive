@@ -115,3 +115,14 @@ button:disabled{opacity:.45;cursor:default}
   .picker{align-items:center;justify-content:center}
   .picker-box{max-width:560px;border-radius:24px;padding-top:4px}
 }
+
+/* menus: grouped rows instead of a wall of buttons */
+.menu{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin:8px 0}
+.menu>button{border:0;border-radius:0;text-align:left;background:transparent;min-height:48px}
+.menu>button+button{border-top:1px solid var(--line)}
+.menu>.danger{border-top:8px solid var(--bg)}
+.path{flex-wrap:nowrap}.path .crumb{flex:1;min-width:0}
+#folder-tools[hidden]{display:none}
+details summary{cursor:pointer;padding:12px 4px;color:var(--hint)}
+details .field{margin:8px 0;flex-wrap:nowrap}details .field>input,details .field>textarea{flex:1;min-width:0}
+@media(min-width:900px){header,main{max-width:960px;margin-inline:auto}}

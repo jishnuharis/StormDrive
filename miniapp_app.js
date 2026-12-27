@@ -454,10 +454,28 @@
         } catch (e) { showError(e); }
       });
 
-      const picture = h("div", { className: "thumb panel-thumb", text: f.type });
+      const picture = h("div", { className: "thumb panel-thumb" }, icon(f.type, 40));
       loadThumb(id, picture);
-      openSheet(f.type + " file", [
+      openSheet(f.name, [
         picture,
+        h("div", { className: "info" },
+          `${fmtSize(f.size) || "size unknown"} · stored ${String(f.stored_at || "").slice(0, 10)} · in ${f.folder.split("/").join(" › ")}${f.duration ? ` · ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")} long` : ""}`),
+        h("div", { className: "menu" },
+          favBtn,
+          f.type === "photo" || f.type === "image"
+            ? h("button", { text: "Preview", on: { click: () => showPreview(id) } }) : null,
+          f.type === "video" || f.type === "audio" || f.type === "music" || f.type === "voice"
+            ? h("button", { text: "Play", on: { click: () => playVideo(id, f.type === "video" ? "video" : "audio") } }) : null,
+          h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
+          h("button", { text: "Share", on: { click: () => openShareSheet({ id }) } }),
+          h("button", { text: /\.pdf$/i.test(f.name) ? "View PDF" : "Download", on: { click: () => download(id) } }),
+          h("button", { text: "Open in chat", on: { click: () => openFile(id) } }),
+          h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
+          h("button", { className: "danger", text: "Trash", on: { click: () => trashOne(id) } })),
+        h("details", {}, h("summary", { text: "Edit name, tags, note and type" }),
+          h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } })),
+          h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } })),
+          h("div", { className: "field" }, noteInput, h("button", { text: "Save note", on: { click: saveNote } })),
         (() => {
           const kind = h("select", {}, ...["photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: "Type: " + v })));
           kind.value = f.type;
@@ -469,24 +487,7 @@
             } catch (e) { showError(e); }
           });
           return kind;
-        })(),
-        h("div", { className: "info" },
-          `${fmtSize(f.size) || "size unknown"} · stored ${String(f.stored_at || "").slice(0, 10)} · in ${f.folder.split("/").join(" › ")}${f.duration ? ` · ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")} long` : ""}`),
-        h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } })),
-        h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } })),
-        h("div", { className: "field" }, noteInput),
-        h("div", { className: "field" }, h("button", { text: "Save note", on: { click: saveNote } }), favBtn),
-        h("div", { className: "actions" },
-          f.type === "photo" || f.type === "image"
-            ? h("button", { text: "Preview", on: { click: () => showPreview(id) } }) : null,
-          f.type === "video" || f.type === "audio" || f.type === "music" || f.type === "voice"
-            ? h("button", { text: "Play", on: { click: () => playVideo(id, f.type === "video" ? "video" : "audio") } }) : null,
-          h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
-          h("button", { text: "Share", on: { click: () => openShareSheet({ id }) } }),
-          h("button", { text: /\.pdf$/i.test(f.name) ? "View PDF" : "Download", on: { click: () => download(id) } }),
-          h("button", { text: "Open in chat", on: { click: () => openFile(id) } }),
-          h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
-          h("button", { className: "danger", text: "Trash", on: { click: () => trashOne(id) } })),
+        })()),
       ]);
     } catch (e) { showError(e); }
   }
@@ -1202,9 +1203,9 @@
     };
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
-        button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
+        button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
       ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads),
-        button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "actions"),
+        button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "menu"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "list"), toggle("view", "grid", "list")),
         button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on")),
@@ -1221,7 +1222,7 @@
           [["theme", "system"], ["view", "list"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); showTab("more");
-        })], "actions"),
+        })], "menu"),
       h("h3", { text: "Backups and about" }),
       h("div", { className: "info", text: "Backups and restore are managed from the bot chat. StormDrive keeps your files in your Telegram archive group." }),
     ];
@@ -1356,6 +1357,11 @@
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
   pullToRefresh();
+  $("tools-btn").addEventListener("click", () => {
+    const tools = $("folder-tools");
+    tools.hidden = !tools.hidden;
+    $("tools-btn").setAttribute("aria-expanded", String(!tools.hidden));
+  });
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
     clearTimeout(searchTimer);

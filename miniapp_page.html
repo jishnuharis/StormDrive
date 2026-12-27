@@ -30,13 +30,14 @@
     <button data-filter="audio" class="chip">Music</button>
     <button data-filter="other" class="chip">Other</button>
   </div>
-  <div class="row gap-top">
+  <div class="row gap-top path">
     <button id="up">Up</button>
     <div id="crumb" class="crumb"></div>
-  </div>
-  <div class="row gap-top">
+    <button id="tools-btn" aria-label="Folder actions" aria-expanded="false">⋯</button>
     <button id="upload-btn">Upload</button>
     <input id="upload-input" type="file" multiple hidden>
+  </div>
+  <div id="folder-tools" class="row gap-top" hidden>
     <button id="refresh-btn">Refresh</button>
     <button id="pin-btn">Pin</button>
     <button id="share-folder-btn">Share</button>
