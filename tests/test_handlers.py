@@ -22,7 +22,8 @@ def bot_env(tmp_path, monkeypatch):
     monkeypatch.setenv("OWNER_ID", "42")
     monkeypatch.setenv("DB_PATH", str(tmp_path / "stormdrive.sqlite"))
     for name in list(sys.modules):
-        if name in {"config", "views", "cards", "archive", "handlers", "media", "disk_report"}:
+        if name in {"config", "views", "cards", "archive", "handlers", "media", "disk_report",
+                    "session", "screens", "uploads", "sharing", "commands", "actions", "router", "textinput"}:
             del sys.modules[name]
     yield tmp_path
 

@@ -37,6 +37,7 @@ def test_queued_upload_survives_a_restart(bot_env, monkeypatch):
 
     import handlers
     import uploadq
+    import uploads
 
     msg = Message(7, datetime.datetime.now(datetime.timezone.utc), Chat(1, "private"),
                   document=Document("fid", "uniq", file_name="a.pdf"))
@@ -46,7 +47,7 @@ def test_queued_upload_survives_a_restart(bot_env, monkeypatch):
     async def fake_store(ctx, message, folder, force, progress):
         stored.append((message.message_id, folder))
 
-    monkeypatch.setattr(handlers, "store_media", fake_store)
+    monkeypatch.setattr(uploads, "store_media", fake_store)
 
     async def go():
         await handlers.resume_uploads(N(bot=None, bot_data={}))

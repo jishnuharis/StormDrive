@@ -1,0 +1,113 @@
+"""Slash commands."""
+
+from __future__ import annotations
+
+
+import uploadq
+import views
+from config import RECENT_N
+from screens import home, show_results
+from session import _remember, owner_only, st_for, user_state
+from sharing import _open_folder_share, _open_share
+from store import Store
+from telegram import InlineKeyboardMarkup, Update
+from telegram.ext import ContextTypes
+from uploads import dup_queue, upload_queue
+
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    args = context.args or []
+    if args and args[0].startswith("d_"):
+        await _open_folder_share(update, context, args[0][2:])
+        return
+    if args and args[0].startswith("f_"):
+        await _open_share(update, context, args[0][2:])
+        return
+    if not owner_only(update):
+        await update.message.reply_text("⛔ Unauthorized.")
+        return
+    user_state.pop(update.effective_user.id, None)
+    await home(context, None, update.effective_chat.id)
+
+
+async def menu_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    user_state.pop(update.effective_user.id, None)
+    await home(context, None, update.effective_chat.id)
+
+
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    st = st_for(update.effective_user.id)
+    st["pending"] = None
+    st["pending_data"] = None
+    dup_queue.pop(update.effective_user.id, None)
+    upload_queue.clear()
+    uploadq.clear()
+    await update.message.reply_text("❌ Cancelled.",
+                                    reply_markup=views.main_menu(context.bot_data["store"].pins()))
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    await update.message.reply_text(
+        "<b>StormDrive help</b>\n\n"
+        "/start or /menu: main menu\n"
+        "/search: search file names\n"
+        "/recent: latest files\n"
+        "/stats: folder statistics\n"
+        "/trash: deleted files (kept for 30 days)\n"
+        "/backup: send a database backup\n"
+        "/restore: reply to a backup file with this command\n"
+        "/disk: disk and archive report\n"
+        "/joinme: invite link for the archive group\n"
+        "/backfill: fill in thumbnails and sizes for files stored by older versions\n"
+        "/check: list files missing from the archive group\n"
+        "/cancel: cancel the current prompt\n\n"
+        "Tags and notes are on each file. Pin and share folders from Folder options.\n"
+        "Send files while in Store mode to save them to the open folder. "
+        "Files sent anywhere else go to Inbox.\n"
+        "Open a file and tap Share to make a timed or one-time link.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(views.back_menu_rows()),
+    )
+
+
+async def recent_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    st = st_for(update.effective_user.id)
+    store: Store = context.bot_data["store"]
+    st.update(results=store.recent(RECENT_N), rtitle="Recent files", rextra=None, rpage=0, ret="results")
+    await show_results(context, None, update.effective_chat.id, st)
+
+
+async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    store: Store = context.bot_data["store"]
+    await update.message.reply_text(
+        views.stats_text(store), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(views.back_menu_rows())
+    )
+
+
+async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    st = st_for(update.effective_user.id)
+    st.update(pending="search", pending_data=None, rhere=None)
+    st["prompt_ids"] = []
+    _remember(st, await update.message.reply_text("🔍 Type part of a file name to search."))
+
+
+async def trash_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not owner_only(update):
+        return
+    st = st_for(update.effective_user.id)
+    store: Store = context.bot_data["store"]
+    items = store.list_trash()
+    await update.message.reply_text(views.trash_text(items), parse_mode="HTML",
+                                    reply_markup=views.trash_markup(items, st))
