@@ -1166,6 +1166,11 @@
 
   const waiting = () => queue.filter((u) => u.state === "waiting" || u.state === "active");
   const retryable = (u) => (u.state === "failed" || u.state === "cancelled") && !u.tooBig;
+  const pausable = (u) => u.state === "waiting" || (u.state === "active" && !u.finishing);
+  const cancellable = (u) => (u.state === "waiting" || u.state === "paused" || u.state === "active") && !u.finishing;
+  const CHUNK_BYTES = 2 * 1024 * 1024; // each chunk is sent on its own, so a pause or dropped connection loses at most one chunk
+  const authHeaders = (extra = {}) => ({ "X-Init-Data": initData, ...extra });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   function setItem(item, state, note) {
     item.state = state;
@@ -1173,14 +1178,65 @@
     renderQueue();
   }
 
+  function progressTo(item, offset) {
+    item.progress = item.file.size ? Math.round((100 * offset) / item.file.size) : 100;
+    if (item.state === "active") setItem(item, "active", `Uploading ${item.progress}%`);
+  }
+
+  // A fetch that retries a few times on network errors. Aborts (pause or cancel) are never retried.
+  async function send(item, url, init = {}) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await fetch(url, { ...init, signal: item.ctrl.signal });
+      } catch (e) {
+        if (e.name === "AbortError" || attempt >= 3) throw e;
+        await sleep(1000 * 2 ** attempt);
+      }
+    }
+  }
+
+  const readJson = async (res) => { try { return await res.json(); } catch (e) { return {}; } };
+
+  // Removes the server's copy of an unfinished upload.
+  function forgetRemote(item) {
+    if (item.uploadId) {
+      fetch(`/api/upload/${item.uploadId}`, { method: "DELETE", headers: authHeaders() }).catch(() => {});
+      item.uploadId = null;
+    }
+  }
+
   function cancelUpload(item) {
-    if (item.state === "waiting") setItem(item, "cancelled", "Cancelled");
-    else if (item.state === "active" && !item.sent) item.xhr.abort();
+    if (!cancellable(item)) return;
+    if (item.state === "active") {
+      item.state = "cancelled"; // set first, so the aborted request is not reported as a pause
+      item.note = "Cancelled";
+      forgetRemote(item);
+      item.ctrl?.abort();
+      renderQueue();
+    } else {
+      forgetRemote(item);
+      setItem(item, "cancelled", "Cancelled");
+    }
+  }
+
+  // Pausing keeps the server's copy, so resuming continues from the same byte.
+  function pauseUpload(item) {
+    if (!pausable(item)) return;
+    item.paused = true;
+    setItem(item, "paused", "Paused");
+    item.ctrl?.abort();
+  }
+
+  function resumeUpload(item) {
+    if (item.state !== "paused") return;
+    item.paused = false;
+    setItem(item, "waiting", "Waiting");
+    pump();
   }
 
   function requeue(item, force) {
     item.force = force;
-    item.sent = false;
+    item.paused = false;
     setItem(item, "waiting", "Waiting");
     pump();
   }
@@ -1188,16 +1244,23 @@
   function renderQueue() {
     const rows = queue.map((u) => {
       const btn = (text, fn) => h("button", { text, on: { click: fn } });
+      const controls = [];
+      if (pausable(u)) controls.push(btn("Pause", () => pauseUpload(u)));
+      if (u.state === "paused") controls.push(btn("Resume", () => resumeUpload(u)));
+      if (cancellable(u)) controls.push(btn("Cancel", () => cancelUpload(u)));
+      if (u.state === "duplicate") controls.push(btn("Keep both", () => requeue(u, true)));
+      if (retryable(u)) controls.push(btn("Retry", () => requeue(u, u.force)));
       return h("div", { className: "field upload-row" },
         h("div", { className: "label" }, h("span", { text: `${u.file.name} · ${u.folder} · ${u.note}` }),
-          u.state === "active" || u.state === "done" ? h("progress", { max: "100", value: String(u.state === "done" ? 100 : u.progress || 0) }) : null),
-        u.state === "waiting" || (u.state === "active" && !u.sent) ? btn("Cancel", () => cancelUpload(u)) : null,
-        u.state === "duplicate" ? btn("Keep both", () => requeue(u, true)) : null,
-        retryable(u) ? btn("Retry", () => requeue(u, u.force)) : null);
+          ["active", "paused", "done"].includes(u.state)
+            ? h("progress", { max: "100", value: String(u.state === "done" ? 100 : u.progress || 0) }) : null),
+        ...controls);
     });
     const all = [];
     const add = (show, text, fn) => { if (show) all.push(h("button", { text, on: { click: fn } })); };
-    add(waiting().length, "Cancel all", () => [...waiting()].reverse().forEach(cancelUpload));
+    add(queue.some(pausable), "Pause all", () => queue.filter(pausable).forEach(pauseUpload));
+    add(queue.some((u) => u.state === "paused"), "Resume all", () => queue.filter((u) => u.state === "paused").forEach(resumeUpload));
+    add(queue.some(cancellable), "Cancel all", () => queue.filter(cancellable).forEach(cancelUpload));
     add(queue.some(retryable), "Retry failed", () => queue.filter(retryable).forEach((u) => requeue(u, u.force)));
     add(queue.some((u) => u.state === "done"), "Clear completed", () => {
       queue = queue.filter((u) => u.state !== "done");
@@ -1209,34 +1272,60 @@
     queueChip.textContent = `Uploads ${done}/${queue.length}`;
   }
 
-  function sendFile(item) {
-    return new Promise((done) => {
-      const xhr = new XMLHttpRequest();
-      item.xhr = xhr;
-      const finish = (state, note) => { setItem(item, state, note); done(); };
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          item.progress = Math.round((100 * e.loaded) / e.total);
-          setItem(item, "active", `Uploading ${item.progress}%`);
+  // Sends one file: start a session, send its bytes in chunks, then store it.
+  // Every step is idempotent, so a paused or failed file resumes from the position the server already has.
+  async function sendFile(item) {
+    item.ctrl = new AbortController();
+    try {
+      if (!item.uploadId) {
+        setItem(item, "active", "Starting");
+        const res = await send(item, "/api/upload/start", {
+          method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ name: item.file.name, size: item.file.size, folder: item.folder }) });
+        const data = await readJson(res);
+        if (!res.ok) return setItem(item, "failed", data.error || "Could not start the upload.");
+        item.uploadId = data.id;
+      }
+      const id = item.uploadId;
+      const status = await send(item, `/api/upload/${id}`, { headers: authHeaders() });
+      if (status.status === 404) {
+        item.uploadId = null;
+        return setItem(item, "failed", "The upload expired. Retry to start it again.");
+      }
+      let offset = (await readJson(status)).received || 0;
+      progressTo(item, offset);
+      while (offset < item.file.size) {
+        const res = await send(item, `/api/upload/${id}/chunk?offset=${offset}`, {
+          method: "POST", headers: authHeaders({ "Content-Type": "application/octet-stream" }),
+          body: item.file.slice(offset, offset + CHUNK_BYTES) });
+        const data = await readJson(res);
+        if (res.ok || res.status === 409) {
+          offset = data.received;
+          progressTo(item, offset);
+        } else if (res.status === 404) {
+          item.uploadId = null;
+          return setItem(item, "failed", "The upload expired. Retry to start it again.");
+        } else {
+          return setItem(item, "failed", data.error || "Upload failed. Retry to resume.");
         }
-      };
-      xhr.upload.onload = () => { item.sent = true; setItem(item, "active", "Saving to Telegram..."); };
-      xhr.onload = () => {
-        let data = {};
-        try { data = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
-        if (xhr.status === 200) finish("done", "Done");
-        else if (xhr.status === 409) finish("duplicate", data.error || "Already stored.");
-        else finish("failed", data.error || "Upload failed.");
-      };
-      xhr.onerror = () => finish("failed", "Network error.");
-      xhr.onabort = () => finish("cancelled", "Cancelled");
-      xhr.open("POST", `/api/upload?folder=${encodeURIComponent(item.folder)}${item.force ? "&force=1" : ""}`);
-      xhr.setRequestHeader("X-Init-Data", initData);
-      const form = new FormData();
-      form.append("file", item.file, item.file.name);
-      setItem(item, "active", "Starting");
-      xhr.send(form);
-    });
+      }
+      item.finishing = true;
+      setItem(item, "active", "Saving to Telegram...");
+      const done = await send(item, `/api/upload/${id}/finish${item.force ? "?force=1" : ""}`, {
+        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" });
+      item.finishing = false;
+      const data = await readJson(done);
+      if (done.ok) return setItem(item, "done", "Done");
+      if (done.status === 409 && data.received === undefined) return setItem(item, "duplicate", data.error || "Already stored.");
+      if (done.status === 404) item.uploadId = null;
+      return setItem(item, "failed", data.error || "Upload failed. Retry to resume.");
+    } catch (e) {
+      item.finishing = false;
+      if (e.name === "AbortError") renderQueue(); // paused or cancelled: the state was already set
+      else setItem(item, "failed", "Network error. Retry to resume.");
+    } finally {
+      item.ctrl = null;
+    }
   }
 
   async function pump() {
@@ -1264,7 +1353,7 @@
       pick.value = state.path;
       let chosen = [...files];
       const list = h("div", {});
-      const start = h("button", { className: "primary", text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value) } });
+      const start = h("button", { className: "primary", text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value || "Root") } });
       const draw = () => {
         list.replaceChildren(...chosen.map((f) => h("div", { className: "field" },
           h("div", { className: "label", text: `${f.name} · ${fmtSize(f.size) || "0 B"}` }),
@@ -1279,7 +1368,7 @@
   function uploadFiles(files, folder) {
     files.forEach((file) => {
       const tooBig = file.size > 50e6;
-      queue.push({ file, folder, force: false, tooBig,
+      queue.push({ file, folder, force: false, tooBig, uploadId: null, progress: 0, paused: false, finishing: false,
         state: tooBig ? "failed" : "waiting", note: tooBig ? "Over 50 MB. Send it in the chat." : "Waiting" });
     });
     openUploads();
@@ -1369,8 +1458,13 @@
 
   let recentLimit = 60;
   let recentView = "all";
+  const UPLOAD_STATUS = { stored: "Stored", duplicate: "Duplicate", failed: "Failed" };
+  const uploadRow = (u) => h("div", { className: "field upload-row" },
+    h("div", { className: "label" },
+      h("span", { text: `${u.name} · ${(u.folder || "Root").replace(/^Root\/?/, "") || "Root"} · ${fmtSize(u.size) || "0 B"}` }),
+      h("span", { className: "hint", text: `${UPLOAD_STATUS[u.status] || u.status} · ${new Date(u.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${u.note ? ` · ${u.note}` : ""}` })));
   const recentSwitch = () => h("div", { className: "segment wide" },
-    ...[["all", "All"], ["accessed", "Accessed"]].map(([v, text]) => h("button", {
+    ...[["all", "All"], ["accessed", "Accessed"], ["uploads", "Uploads"]].map(([v, text]) => h("button", {
       text, className: recentView === v ? "on" : "", "aria-pressed": String(recentView === v),
       on: { click: () => { recentView = v; showTab("recent"); } } })));
   let savedView = "favs";
@@ -1528,6 +1622,11 @@
       } else if (tab === "recent" && recentView === "accessed") {
         const act = await (await api("/api/activity")).json();
         out.push(recentSwitch(), ...section("Accessed", cards(act.opened), "grid"));
+      } else if (tab === "recent" && recentView === "uploads") {
+        const { uploads } = await (await api("/api/upload-log")).json();
+        const rows = uploads.length ? uploads.map(uploadRow)
+          : [h("div", { className: "info", text: "No uploads yet. Files you send from here or the chat appear here." })];
+        out.push(recentSwitch(), ...section("Uploads", rows, "upload-list"));
       } else if (tab === "saved") {
         const seg = h("div", { className: "segment wide", role: "tablist" },
           ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {

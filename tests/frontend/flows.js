@@ -34,7 +34,27 @@ const data=(u)=>{
   return base;};
 const CSP="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
 const mime={".css":"text/css",".js":"text/javascript",".woff2":"font/woff2",".html":"text/html"};
+// Stateful fake for the resumable upload routes. Each chunk waits so a pause can land mid-upload.
+const up={};
+const sendJson=(r,code,obj)=>{r.statusCode=code;r.setHeader("content-type","application/json");r.end(JSON.stringify(obj))};
+function fakeUpload(q,r,u){
+  const chunks=[];q.on("data",c=>chunks.push(c));q.on("end",()=>{
+    const raw=Buffer.concat(chunks);const params=new URL(q.url,"http://x").searchParams;
+    if(u==="/api/upload-log")return sendJson(r,200,{uploads:[
+      {name:"notes.pdf",folder:"Root",size:1000,status:"stored",note:null,message_id:1,at:new Date().toISOString()},
+      {name:"dup.pdf",folder:"Root/Work",size:10,status:"duplicate",note:"Already stored as notes.pdf in Root.",message_id:null,at:new Date().toISOString()}]});
+    if(u==="/api/upload/start"){const j=JSON.parse(raw.toString()||"{}");const id=require("crypto").randomBytes(12).toString("hex");up[id]={name:j.name,size:j.size,received:0};return sendJson(r,200,{id,received:0,size:j.size})}
+    const m=u.match(/^\/api\/upload\/([0-9a-f]{24})(\/chunk|\/finish)?$/);const s=m&&up[m[1]];
+    if(!s)return sendJson(r,404,{error:"That upload has ended."});
+    if(q.method==="DELETE"){delete up[m[1]];return sendJson(r,200,{ok:true})}
+    if(!m[2])return sendJson(r,200,{received:s.received,size:s.size,name:s.name});
+    if(m[2]==="/chunk"){const off=Number(params.get("offset"));if(off!==s.received)return sendJson(r,409,{error:"moved on",received:s.received});s.received+=raw.length;return setTimeout(()=>sendJson(r,200,{received:s.received}),350)}
+    if(s.received!==s.size)return sendJson(r,409,{error:"not complete",received:s.received});
+    delete up[m[1]];return sendJson(r,200,{file:{id:1,name:s.name}});
+  });
+}
 const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];r.setHeader("Content-Security-Policy",CSP);
+ if(u.startsWith("/api/upload"))return fakeUpload(q,r,u);
  if(u==="/fake.mp4"){r.setHeader("content-type","video/mp4");return r.end(Buffer.alloc(16))}
  const m={"/":"miniapp_page.html","/app.js":"miniapp_app.js","/app.css":"miniapp_style.css"}[u]||(u.startsWith("/fonts/")?"fonts/inter-latin-"+u.slice(7,-6).replace("inter-","")+"-normal.woff2":null);
  if(m){r.setHeader("content-type",mime["."+m.split(".").pop()]||"text/html");return r.end(fs.readFileSync(D+"/"+m))}
@@ -238,6 +258,23 @@ await go("upload: queue shows progress",async()=>{
   const input=await p.$("#upload-input");await input.uploadFile(path.join(OUT,"test-upload.txt"));await wait(900);
   check("upload queue appears",await visible("#sheet")||await visible("#queue-chip"));
   await shot("U06_uploads");
+  await closeAll();
+});
+await go("upload: pause, resume and the Uploads view",async()=>{
+  await clickText("[data-tab]","Files");await wait(400);
+  const input=await p.$("#upload-input");await input.uploadFile(path.join(OUT,"test-upload.txt"));await wait(400);
+  await clickText("#sheet button","Start upload");await wait(120);
+  await clickText(".upload-row button","Pause");await wait(500);
+  check("pausing marks the upload Paused",await ev(()=>[...document.querySelectorAll(".upload-row")].some(r=>/Paused/.test(r.textContent))));
+  await clickText(".upload-row button","Resume");await wait(1200);
+  check("resuming finishes the upload",await ev(()=>[...document.querySelectorAll(".upload-row")].some(r=>/Done/.test(r.textContent))));
+  await shot("U07_paused_resumed");
+  await closeAll();
+  await clickText("[data-tab]","Recent");await wait(300);
+  await clickText(".segment button","Uploads");await wait(500);
+  check("Uploads view lists stored and duplicate rows",await ev(()=>document.querySelectorAll("#view .upload-row").length>=2));
+  await shot("R_uploads");
+  await clickText(".segment button","All");await wait(300);
   await closeAll();
 });
 await go("errors: offline message",async()=>{

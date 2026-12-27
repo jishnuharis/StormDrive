@@ -51,6 +51,16 @@ CREATE TABLE IF NOT EXISTS folder_style (path TEXT PRIMARY KEY, color TEXT NOT N
 CREATE TABLE IF NOT EXISTS recent_folders (path TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS opened (message_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ended_shares (label TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS upload_log (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    folder     TEXT NOT NULL,
+    size       INTEGER,
+    status     TEXT NOT NULL,
+    note       TEXT,
+    message_id INTEGER,
+    at         TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS folder_shares (
     path       TEXT PRIMARY KEY,
     token      TEXT NOT NULL UNIQUE,
@@ -627,6 +637,19 @@ class Store:
     def _log_ended(self, label: str) -> None:
         with self._tx() as c:
             c.execute("INSERT INTO ended_shares VALUES (?, ?)", (label, now_ist_iso()))
+
+    def log_upload(self, name: str, folder: str, size: int | None, status: str,
+                   note: str | None = None, message_id: int | None = None) -> None:
+        """Record one upload outcome: stored, duplicate or failed. Keeps the newest 500."""
+        with self._tx() as c:
+            c.execute("INSERT INTO upload_log (name, folder, size, status, note, message_id, at) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (name, folder, size, status, note, message_id, now_ist_iso()))
+            c.execute("DELETE FROM upload_log WHERE id <= (SELECT MAX(id) FROM upload_log) - 500")
+
+    def upload_log(self, limit: int = 100) -> list[dict]:
+        rows = self._query("SELECT * FROM upload_log ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
 
     def ended_shares(self) -> list[dict]:
         rows = self._query("SELECT label, at FROM ended_shares ORDER BY rowid DESC LIMIT 50")

@@ -14,6 +14,8 @@ Only the owner can use the bot. Anyone else who joins the archive group is remov
 - Multi-select with bulk retrieve, favourite, copy, move, rename pattern, set type and delete.
 - Trash: deleted files stay recoverable for 30 days, then they are removed for good.
 - Duplicate detection: you are asked before a file that is already in the archive is stored again.
+- Uploads from the mini app are sent in 2 MB chunks. An upload can be paused and resumed, and a dropped connection or a retry continues from where it stopped. Unfinished uploads are removed after 24 hours.
+- Upload history: the mini app's Recent tab has an Uploads view listing every stored, duplicate and failed upload, from the mini app and the chat.
 - Share links can be revoked at any time.
 - Tags and notes on files, both matched by search.
 - Pinned folders on the main menu, and recent folders when storing, moving or copying.

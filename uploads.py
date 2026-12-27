@@ -233,12 +233,15 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         if dups:
             if run is not None:
                 run["dups"] += 1
+            store.log_upload(_name_of(msg), folder, getattr(obj, "file_size", None), "duplicate",
+                             f"Already stored as {dups[0]['filename']}.")
             await _queue_duplicate(ctx, msg, folder, dups[0])
             return
     try:
         copied = await _copy_to_archive(ctx, msg, run)
     except Exception as exc:
         log.warning("could not store a file: %s", exc)
+        store.log_upload(_name_of(msg), folder, getattr(obj, "file_size", None), "failed", str(exc)[:200])
         if run is None:
             await msg.reply_text(f"⚠️ Could not store that file: {exc}")
         else:
@@ -299,6 +302,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
             folder = rec["folder"] = target
             store.create_folder(folder)
     store.add_file(rec)
+    store.log_upload(rec["filename"] or _name_of(msg), rec["folder"], getattr(obj, "file_size", None),
+                     "stored", None, copied.message_id)
     if needs_preview(rec):
         await make_preview(ctx.bot, rec, obj.file_id)
     if folder != INBOX:

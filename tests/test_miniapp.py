@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import time
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from test_handlers import FakeBot, bot_env, make_store  # noqa: F401
@@ -841,3 +842,139 @@ def test_new_folder_keeps_its_colour_and_icon(bot_env):
     trips = [f for f in folders if f["name"] == "Trips"]
     assert trips and trips[0]["color"] == "green" and trips[0]["icon"] == "star"
     assert refused_status == 200  # an unknown colour is ignored: the folder is still created, without a style
+
+
+class _UploadBot:
+    """Stores each sent file under a fixed unique id, so a second send counts as a duplicate."""
+
+    def __init__(self, unique="same", fail=False):
+        self.unique, self.fail, self.deleted = unique, fail, []
+        self._next = 700
+
+    async def send_document(self, **kw):
+        from telegram.error import TelegramError
+
+        if self.fail:
+            raise TelegramError("nope")
+        self._next += 1
+        doc = SimpleNamespace(file_id=f"f{self._next}", file_unique_id=self.unique, thumbnail=None)
+        return SimpleNamespace(message_id=self._next, document=doc, photo=None, video=None,
+                               audio=None, voice=None, sticker=None, animation=None, video_note=None)
+
+    async def delete_message(self, **kw):
+        self.deleted.append(kw["message_id"])
+
+
+def _resumable_client(bot_env, bot, monkeypatch):
+    import miniapp
+
+    monkeypatch.setattr(miniapp, "SESSIONS_DIR", bot_env / "sessions")
+    store = make_store(bot_env)
+    app = miniapp.build_web_app(bot, store, "storm_bot", bot_token=TOKEN, owner_id=42)
+    return store, app
+
+
+def test_resumable_upload_pauses_resumes_and_stores(bot_env, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    bot = _UploadBot()
+    store, app = _resumable_client(bot_env, bot, monkeypatch)
+    raw = {"Content-Type": "application/octet-stream", "X-Init-Data": signed_init_data()}
+    head = {"X-Init-Data": signed_init_data()}
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            started = await client.post("/api/upload/start", json={"name": "big.bin", "size": 10, "folder": "Root"},
+                                        headers={**head, "Content-Type": "application/json"})
+            sid = (await started.json())["id"]
+            first = await client.post(f"/api/upload/{sid}/chunk?offset=0", data=b"012345", headers=raw)
+            wrong = await client.post(f"/api/upload/{sid}/chunk?offset=0", data=b"zz", headers=raw)
+            early = await client.post(f"/api/upload/{sid}/finish", json={}, headers={**head, "Content-Type": "application/json"})
+            status = await client.get(f"/api/upload/{sid}", headers=head)
+            second = await client.post(f"/api/upload/{sid}/chunk?offset=6", data=b"6789", headers=raw)
+            too_far = await client.post(f"/api/upload/{sid}/chunk?offset=10", data=b"x", headers=raw)
+            done = await client.post(f"/api/upload/{sid}/finish", json={}, headers={**head, "Content-Type": "application/json"})
+            gone = await client.get(f"/api/upload/{sid}", headers=head)
+            log = await client.get("/api/upload-log", headers=head)
+            return (started.status, first.status, wrong.status, (await wrong.json())["received"],
+                    early.status, status.status, (await status.json())["received"], second.status,
+                    too_far.status, done.status, gone.status, (await log.json())["uploads"][0]["status"])
+
+    assert asyncio.run(go()) == (200, 200, 409, 6, 409, 200, 6, 200, 400, 200, 404, "stored")
+    assert store.get_file(701)["filename"] == "big.bin"
+
+
+def test_duplicate_keeps_the_session_so_it_can_be_forced(bot_env, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    bot = _UploadBot(unique="same")
+    store, app = _resumable_client(bot_env, bot, monkeypatch)
+    head = {"X-Init-Data": signed_init_data(), "Content-Type": "application/json"}
+    raw = {"Content-Type": "application/octet-stream", "X-Init-Data": signed_init_data()}
+
+    async def upload(client, name):
+        sid = (await (await client.post("/api/upload/start", json={"name": name, "size": 3, "folder": "Root"},
+                                        headers=head)).json())["id"]
+        await client.post(f"/api/upload/{sid}/chunk?offset=0", data=b"abc", headers=raw)
+        return sid, await client.post(f"/api/upload/{sid}/finish", json={}, headers=head)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            await upload(client, "first.txt")
+            sid, dup = await upload(client, "second.txt")
+            still = await client.get(f"/api/upload/{sid}", headers=head)
+            forced = await client.post(f"/api/upload/{sid}/finish?force=1", json={}, headers=head)
+            return dup.status, still.status, forced.status
+
+    assert asyncio.run(go()) == (409, 200, 200)
+
+
+def test_cancel_and_failures_are_recorded(bot_env, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    bot = _UploadBot(fail=True)
+    store, app = _resumable_client(bot_env, bot, monkeypatch)
+    head = {"X-Init-Data": signed_init_data(), "Content-Type": "application/json"}
+    raw = {"Content-Type": "application/octet-stream", "X-Init-Data": signed_init_data()}
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            sid = (await (await client.post("/api/upload/start", json={"name": "x.txt", "size": 2, "folder": "Root"},
+                                            headers=head)).json())["id"]
+            await client.post(f"/api/upload/{sid}/chunk?offset=0", data=b"ok", headers=raw)
+            failed = await client.post(f"/api/upload/{sid}/finish", json={}, headers=head)
+            cancelled = await client.delete(f"/api/upload/{sid}", headers=head)
+            after = await client.get(f"/api/upload/{sid}", headers=head)
+            rows = (await (await client.get("/api/upload-log", headers=head)).json())["uploads"]
+            return failed.status, cancelled.status, after.status, rows[0]["status"]
+
+    assert asyncio.run(go()) == (502, 200, 404, "failed")
+
+
+def test_chunks_are_capped_and_upload_routes_need_sign_in(bot_env, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    bot = _UploadBot()
+    _store, app = _resumable_client(bot_env, bot, monkeypatch)
+    head = {"X-Init-Data": signed_init_data(), "Content-Type": "application/json"}
+    raw = {"Content-Type": "application/octet-stream", "X-Init-Data": signed_init_data()}
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            sid = (await (await client.post("/api/upload/start", json={"name": "y.bin", "size": 6 * 1024 * 1024,
+                                                                     "folder": "Root"}, headers=head)).json())["id"]
+            big = await client.post(f"/api/upload/{sid}/chunk?offset=0", data=b"0" * (4 * 1024 * 1024 + 1), headers=raw)
+            anon = await client.post("/api/upload/start", json={"name": "z", "size": 1, "folder": "Root"},
+                                     headers={"Content-Type": "application/json"})
+            bad_id = await client.get("/api/upload/not-a-session", headers=head)
+            return big.status, anon.status, bad_id.status
+
+    assert asyncio.run(go()) == (413, 401, 404)
+
+
+def test_upload_log_keeps_the_newest_rows(bot_env):
+    store = make_store(bot_env)
+    for i in range(505):
+        store.log_upload(f"f{i}.txt", "Root", 1, "stored", None, i)
+    rows = store.upload_log(600)
+    assert len(rows) == 500 and rows[0]["name"] == "f504.txt" and rows[-1]["name"] == "f5.txt"
