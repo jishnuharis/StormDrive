@@ -308,6 +308,11 @@ def _folder_payload(store: Store, path: str, sort: str, chosen: str,
     }
 
 
+async def _db(fn, *args, **kwargs):
+    """Run a blocking store call in a worker thread, so the event loop keeps serving requests."""
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
 def build_web_app(bot, store: Store, username: str,
                   bot_token: str = BOT_TOKEN, owner_id: int = OWNER_ID,
                   read_per_minute: int = READ_PER_MINUTE,
@@ -354,7 +359,7 @@ def build_web_app(bot, store: Store, username: str,
         return web.json_response(payload)
 
     async def folders(_request):
-        return web.json_response({"folders": sorted(store.all_folder_paths())})
+        return web.json_response({"folders": sorted(await _db(store.all_folder_paths))})
 
     async def search(request):
         args = request.query
@@ -377,9 +382,9 @@ def build_web_app(bot, store: Store, username: str,
             return web.json_response({"files": [], "folders": [], "total": 0, "has_more": False})
         since = (datetime.now(IST) - timedelta(days=days)).isoformat() if days else None
         now = now_ist_iso()
-        records = store.search(q, folder=scope, since=since)
+        records = await _db(store.search, q, folder=scope, since=since)
         if dup:  # same Telegram content stored more than once, anywhere in the drive
-            seen = Counter(r.get("file_unique_id") for r in store.all_files())
+            seen = Counter(r.get("file_unique_id") for r in await _db(store.all_files))
             records = [r for r in records if r.get("file_unique_id") and seen[r["file_unique_id"]] > 1]
         if fav:
             records = [r for r in records if r.get("favourite")]
@@ -393,10 +398,10 @@ def build_web_app(bot, store: Store, username: str,
         matching = [f for f in map(_file_json, records) if _matches_filter(f["type"], chosen)][:SEARCH_LIMIT]
         folders = []
         if q and not offset and chosen == "all" and not (fav or shared or dup or days or low or high):
-            for p in sorted(store.all_folder_paths()):
+            for p in sorted(await _db(store.all_folder_paths)):
                 name = p.rsplit("/", 1)[-1]
                 if p != "Root" and q.lower() in name.lower() and (not scope or p.startswith(scope + "/")):
-                    folders.append({"name": name, "path": p, "count": store.tree_file_count(p)})
+                    folders.append({"name": name, "path": p, "count": await _db(store.tree_file_count, p)})
         sort = request.query.get("sort")
         if sort == "alpha":
             matching.sort(key=lambda f: f["name"].lower())
@@ -415,7 +420,7 @@ def build_web_app(bot, store: Store, username: str,
                                   "has_more": offset + limit < len(matching), "offset": offset})
 
     async def thumb(request):
-        rec = store.get_file(int(request.match_info["id"]))
+        rec = await _db(store.get_file, int(request.match_info["id"]))
         if rec is None or rec.get("deleted_at"):
             return web.Response(status=404)
         data = await _cell_bytes(bot, rec)
@@ -424,10 +429,10 @@ def build_web_app(bot, store: Store, username: str,
 
     async def open_link(request):
         mid = int(request.match_info["id"])
-        rec = store.get_file(mid)
+        rec = await _db(store.get_file, mid)
         if rec is None or rec.get("deleted_at"):
             return _bad("That file no longer exists.", 404)
-        token = store.get_or_create_share_token(mid, LINK_HOURS)
+        token = await _db(store.get_or_create_share_token, mid, LINK_HOURS)
         return web.json_response({"url": f"https://t.me/{username}?start=f_{token}"})
 
     async def _batch(request, trashed: bool = False) -> tuple[list[int], dict] | web.Response:
@@ -446,7 +451,7 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Bad file IDs.")
         unique = list(dict.fromkeys(ids))
         for mid in unique:
-            rec = store.get_file(mid)
+            rec = await _db(store.get_file, mid)
             if rec is None or bool(rec.get("deleted_at")) != trashed:
                 return _bad("Some files changed. Reopen the drive and try again.", 409)
         return unique, body
@@ -458,14 +463,14 @@ def build_web_app(bot, store: Store, username: str,
             return None
         return body if isinstance(body, dict) else None
 
-    def _live_file(mid: int) -> dict | None:
-        rec = store.get_file(mid)
+    async def _live_file(mid: int) -> dict | None:
+        rec = await _db(store.get_file, mid)
         return rec if rec is not None and not rec.get("deleted_at") else None
 
     async def file_details(request):
-        if (seen := _live_file(int(request.match_info["id"]))):
-            store.record_open(seen["message_id"])
-        rec = _live_file(int(request.match_info["id"]))
+        if (seen := await _live_file(int(request.match_info["id"]))):
+            await _db(store.record_open, seen["message_id"])
+        rec = await _live_file(int(request.match_info["id"]))
         if rec is None:
             return _bad("That file no longer exists.", 404)
         info = _file_json(rec)
@@ -478,73 +483,73 @@ def build_web_app(bot, store: Store, username: str,
     async def rename_file(request):
         body = await _json(request)
         mid = body.get("id") if body else None
-        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+        if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
             return _bad("That file no longer exists.", 404)
-        rec = _live_file(mid)
+        rec = await _live_file(mid)
         name = _clean_name(body.get("name"))
         if name is None:
             return _bad("Enter a name without slashes, up to 200 characters.")
         suffix = Path(rec["filename"]).suffix
         if suffix and classify_by_extension(name) == "other" and not name.lower().endswith(suffix.lower()):
             name = _clean_name(name + suffix) or name
-        store.update_file(mid, filename=name)
+        await _db(store.update_file, mid, filename=name)
         return web.json_response({"name": name})
 
     async def set_tags(request):
         body = await _json(request)
         mid = body.get("id") if body else None
-        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+        if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
             return _bad("That file no longer exists.", 404)
         tags = _clean_tags(body.get("tags"))
         if tags is None:
             return _bad("Use up to 20 tags, each up to 30 characters, without commas.")
-        store.set_tags(mid, tags)
+        await _db(store.set_tags, mid, tags)
         return web.json_response({"tags": tags})
 
     async def set_favourite(request):
         body = await _json(request)
         mid = body.get("id") if body else None
-        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+        if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
             return _bad("That file no longer exists.", 404)
         on = bool(body.get("on"))
-        store.update_file(mid, favourite=on)
+        await _db(store.update_file, mid, favourite=on)
         return web.json_response({"favourite": on})
 
     async def set_note(request):
         body = await _json(request)
         mid = body.get("id") if body else None
-        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+        if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
             return _bad("That file no longer exists.", 404)
         note = body.get("note", "")
         if not isinstance(note, str) or len(note) > 500:
             return _bad("Notes can be up to 500 characters.")
-        store.update_file(mid, note=note.strip() or None)
+        await _db(store.update_file, mid, note=note.strip() or None)
         return web.json_response({"note": note.strip()})
 
     async def create_folder(request):
         body = await _json(request)
         parent = _safe_path(body.get("parent") if body else None)
         name = _clean_name(body.get("name") if body else None)
-        if parent is None or not store.folder_exists(parent):
+        if parent is None or not await _db(store.folder_exists, parent):
             return _bad("That folder does not exist.", 404)
         if name is None:
             return _bad("Enter a folder name without slashes, up to 200 characters.")
         path = child_path(parent, name)
-        if store.folder_exists(path):
+        if await _db(store.folder_exists, path):
             return _bad("A folder with that name already exists.", 409)
-        store.create_folder(path)
+        await _db(store.create_folder, path)
         return web.json_response({"path": path})
 
     async def rename_folder(request):
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
-        if path is None or path == "Root" or not store.folder_exists(path):
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be renamed.", 404)
         name = _clean_name(body.get("name"))
         if name is None:
             return _bad("Enter a folder name without slashes, up to 200 characters.")
         try:
-            store.rename_folder(path, child_path(parent_path(path), name))
+            await _db(store.rename_folder, path, child_path(parent_path(path), name))
         except ValueError as exc:
             return _bad(str(exc), 409)
         return web.json_response({"path": child_path(parent_path(path), name)})
@@ -553,15 +558,15 @@ def build_web_app(bot, store: Store, username: str,
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
         dest = _safe_path(body.get("dest") if body else None)
-        if path is None or path == "Root" or not store.folder_exists(path):
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be moved.", 404)
-        if dest is None or (dest != "Root" and not store.folder_exists(dest)):
+        if dest is None or (dest != "Root" and not await _db(store.folder_exists, dest)):
             return _bad("That destination no longer exists.", 404)
         new_path = child_path(dest, path.rsplit("/", 1)[-1])
         if new_path == path:
             return _bad("The folder is already there.", 409)
         try:
-            store.rename_folder(path, new_path)
+            await _db(store.rename_folder, path, new_path)
         except ValueError as exc:
             return _bad(str(exc), 409)
         return web.json_response({"path": new_path})
@@ -583,9 +588,9 @@ def build_web_app(bot, store: Store, username: str,
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
         dest = _safe_path(body.get("dest") if body else None)
-        if path is None or path == "Root" or not store.folder_exists(path):
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be copied.", 404)
-        if dest is None or (dest != "Root" and not store.folder_exists(dest)):
+        if dest is None or (dest != "Root" and not await _db(store.folder_exists, dest)):
             return _bad("That destination no longer exists.", 404)
         if dest == path or dest.startswith(path + "/"):
             return _bad("A folder cannot be copied into itself.", 409)
@@ -593,21 +598,21 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Another folder copy is still running.", 409)
         async with copy_lock:
             new_path = child_path(dest, path.rsplit("/", 1)[-1])
-            if store.folder_exists(new_path):
+            if await _db(store.folder_exists, new_path):
                 return _bad("A folder with that name is already there.", 409)
             inside = lambda p: p == path or p.startswith(path + "/")
-            files = [r for r in store.all_files() if inside(r["folder"])]
+            files = [r for r in await _db(store.all_files) if inside(r["folder"])]
             if len(files) > 50:
                 return _bad("Folder copy is limited to 50 files. Copy a smaller subfolder.", 413)
-            for folder in sorted(p for p in store.all_folder_paths() if inside(p)):
-                store.ensure_folder(new_path + folder[len(path):])
+            for folder in sorted(p for p in await _db(store.all_folder_paths) if inside(p)):
+                await _db(store.ensure_folder, new_path + folder[len(path):])
             for done, rec in enumerate(files):
                 try:
                     sent = await _copy_message(rec["message_id"])
                 except TelegramError:
                     return _bad(f"Telegram stopped after {done} of {len(files)} files. "
                                 "Trash the partial copy before retrying.", 502)
-                store.add_file({
+                await _db(store.add_file, {
                     **rec, "message_id": sent.message_id,
                     "folder": new_path + rec["folder"][len(path):], "stored_at": now_ist_iso(),
                     "favourite": False, "share_token": None, "share_expires_at": None, "share_once": 0})
@@ -616,9 +621,9 @@ def build_web_app(bot, store: Store, username: str,
     async def trash_folder(request):
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
-        if path is None or path == "Root" or not store.folder_exists(path):
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be moved to Trash.", 404)
-        return web.json_response({"trashed": len(store.trash_folder_tree(path))})
+        return web.json_response({"trashed": len(await _db(store.trash_folder_tree, path))})
 
     async def _fetch_to_cache(rec: dict, path: Path) -> bool:
         """Download a small video from the Bot API into the cache. False if that fails."""
@@ -656,7 +661,7 @@ def build_web_app(bot, store: Store, username: str,
         return bytes(await tg_file.download_as_bytearray())
 
     async def preview(request):
-        rec = _live_file(int(request.match_info["id"]))
+        rec = await _live_file(int(request.match_info["id"]))
         if rec is None or rec.get("send_kind") not in ("photo", "document"):
             return _bad("No preview for this file.", 404)
         mime = "image/jpeg" if rec["send_kind"] == "photo" else mimetypes.guess_type(rec["filename"])[0]
@@ -673,7 +678,7 @@ def build_web_app(bot, store: Store, username: str,
     async def stream_token(request):
         body = await _json(request)
         mid = body.get("id") if body else None
-        rec = _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
+        rec = await _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
         if rec is None or (not body.get("download") and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
             return _bad("That video no longer exists.", 404)
         token = make_stream_token(mid, bot_token)
@@ -683,7 +688,7 @@ def build_web_app(bot, store: Store, username: str,
         mid = int(request.match_info["id"])
         if not check_stream_token(mid, request.query.get("t", ""), bot_token):
             return _bad("This play link has expired. Tap Play again.", 403)
-        rec = _live_file(mid)
+        rec = await _live_file(mid)
         download = request.query.get("dl") == "1"
         if rec is None or (not download and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
             return _bad("That video no longer exists.", 404)
@@ -715,9 +720,9 @@ def build_web_app(bot, store: Store, username: str,
         quick = []
         for key in ("t", "w"):
             title, start, end = bounds_for(key, now)
-            quick.append({"key": key, "label": title, "count": len(store.stored_between(start, end))})
+            quick.append({"key": key, "label": title, "count": len(await _db(store.stored_between, start, end))})
         months = [{"key": f"m:{month}", "label": datetime.strptime(month, "%Y-%m").strftime("%B %Y"),
-                   "count": count} for month, count in store.stored_months()[:24]]
+                   "count": count} for month, count in (await _db(store.stored_months))[:24]]
         return web.json_response({"quick": quick, "months": months})
 
     async def timeline_files(request):
@@ -726,7 +731,7 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Unknown period.", 404)
         title, start, end = bounds
         offset, limit, chosen = _page_args(request.query)
-        matching = [_file_json(r) for r in store.stored_between(start, end)]
+        matching = [_file_json(r) for r in await _db(store.stored_between, start, end)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
         if request.query.get("sort") == "smallest":
             matching = _smallest_first(matching)
@@ -743,14 +748,14 @@ def build_web_app(bot, store: Store, username: str,
         if path is None:
             return _bad("Bad folder.")
         folders = []
-        for name in store.list_subfolders(path):
+        for name in await _db(store.list_subfolders, path):
             child = normalize_path(f"{path}/{name}")
-            folders.append({"name": name, "path": child, "size": store.tree_size(child),
-                            "count": store.tree_file_count(child)})
+            folders.append({"name": name, "path": child, "size": await _db(store.tree_size, child),
+                            "count": await _db(store.tree_file_count, child)})
         folders.sort(key=lambda f: f["size"], reverse=True)
-        types = sorted(store.type_sizes(path).items(), key=lambda kv: kv[1], reverse=True)
+        types = sorted((await _db(store.type_sizes, path)).items(), key=lambda kv: kv[1], reverse=True)
         return web.json_response({
-            "path": path, "size": store.tree_size(path), "count": store.tree_file_count(path),
+            "path": path, "size": await _db(store.tree_size, path), "count": await _db(store.tree_file_count, path),
             "types": [{"type": t, "size": size} for t, size in types], "folders": folders,
         })
 
@@ -759,7 +764,7 @@ def build_web_app(bot, store: Store, username: str,
             "id": r["message_id"], "name": r["filename"],
             "folder": r.get("trash_origin") or r["folder"],
             "deleted_at": r.get("deleted_at"), "size": r.get("file_size"),
-        } for r in store.list_trash()[:500]]
+        } for r in (await _db(store.list_trash))[:500]]
         return web.json_response({"files": items})
 
     async def restore(request):
@@ -767,7 +772,10 @@ def build_web_app(bot, store: Store, username: str,
         if isinstance(checked, web.Response):
             return checked
         ids, _body = checked
-        restored = sum(1 for mid in ids if store.restore_file(mid))
+        restored = 0
+        for mid in ids:
+            if await _db(store.restore_file, mid):
+                restored += 1
         return web.json_response({"restored": restored})
 
     async def shares(_request):
@@ -776,9 +784,9 @@ def build_web_app(bot, store: Store, username: str,
 
         files = [{"id": r["message_id"], "name": r["filename"], "expires_at": r.get("share_expires_at"),
                   "once": bool(r.get("share_once")), "url": link("f_" + r["share_token"])}
-                 for r in store.active_file_shares()]
+                 for r in await _db(store.active_file_shares)]
         folders = [{"path": r["path"], "expires_at": r["expires_at"], "once": bool(r["once"]),
-                    "url": link("d_" + r["token"])} for r in store.active_folder_shares()]
+                    "url": link("d_" + r["token"])} for r in await _db(store.active_folder_shares)]
         return web.json_response({"files": files, "folders": folders})
 
     async def revoke_share(request):
@@ -786,14 +794,14 @@ def build_web_app(bot, store: Store, username: str,
         kind = body.get("kind") if body else None
         if kind == "file":
             mid = body.get("id")
-            if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+            if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
                 return _bad("That link no longer exists.", 404)
-            store.revoke_share_token(mid)
+            await _db(store.revoke_share_token, mid)
         elif kind == "folder":
             path = _safe_path(body.get("path"))
             if path is None:
                 return _bad("That link no longer exists.", 404)
-            store.revoke_folder_share(path)
+            await _db(store.revoke_folder_share, path)
         else:
             return _bad("Unknown link type.")
         return web.json_response({"revoked": True})
@@ -804,9 +812,9 @@ def build_web_app(bot, store: Store, username: str,
             return checked
         ids, body = checked
         dest = _safe_path(body.get("dest"))
-        if dest is None or not store.folder_exists(dest):
+        if dest is None or not await _db(store.folder_exists, dest):
             return _bad("That folder does not exist.", 404)
-        return web.json_response({"moved": store.move_files(ids, dest)})
+        return web.json_response({"moved": await _db(store.move_files, ids, dest)})
 
     async def trash(request):
         checked = await _batch(request)
@@ -814,12 +822,12 @@ def build_web_app(bot, store: Store, username: str,
             return checked
         ids, _body = checked
         for mid in ids:
-            store.trash_file(mid)
+            await _db(store.trash_file, mid)
         return web.json_response({"trashed": len(ids)})
 
     async def upload(request):
         folder = _safe_path(request.query.get("folder", "Root"))
-        if folder is None or not store.folder_exists(folder):
+        if folder is None or not await _db(store.folder_exists, folder):
             return _bad("That folder does not exist.", 404)
         # Refuse oversized requests from the header, before any of the body is read into memory.
         if request.content_length and request.content_length > MAX_UPLOAD + UPLOAD_FORM_ALLOWANCE:
@@ -846,7 +854,7 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Telegram did not accept the file. Retry.", 502)
         try:
             kind, obj = _media_of(msg)
-            dups = store.find_duplicates(obj.file_unique_id)
+            dups = await _db(store.find_duplicates, obj.file_unique_id)
             if dups and request.query.get("force") != "1":
                 await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=msg.message_id)
                 return _bad(f"Already stored as {dups[0]['filename']} in {dups[0]['folder']}.", 409)
@@ -860,7 +868,7 @@ def build_web_app(bot, store: Store, username: str,
                 "file_unique_id": obj.file_unique_id,
                 "send_file_id": obj.file_id, "send_kind": kind,
             }
-            store.add_file(rec)
+            await _db(store.add_file, rec)
         except Exception:
             log.exception("could not record an upload")
             await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=msg.message_id)
@@ -882,50 +890,50 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Pick 1 hour, 1 day or 7 days.")
         if "path" in body:
             path = _safe_path(body["path"])
-            if path is None or path == "Root" or not store.folder_exists(path):
+            if path is None or path == "Root" or not await _db(store.folder_exists, path):
                 return _bad("That folder cannot be shared.", 404)
-            start = "d_" + store.create_folder_share(path, hours, once)
+            start = "d_" + await _db(store.create_folder_share, path, hours, once)
         else:
             mid = body.get("id")
-            rec = store.get_file(mid) if isinstance(mid, int) else None
+            rec = await _db(store.get_file, mid) if isinstance(mid, int) else None
             if rec is None or rec.get("deleted_at"):
                 return _bad("That file no longer exists.", 404)
-            start = "f_" + store.create_share(mid, hours, once)
+            start = "f_" + await _db(store.create_share, mid, hours, once)
         return web.json_response({"url": f"https://t.me/{username}?start={start}"})
 
     def listing(records):
         return [_file_json(r) for r in records]
 
     async def home(_request):
-        count, size = store.totals()
+        count, size = await _db(store.totals)
         return web.json_response({
-            "count": count, "size": size, "folder_count": len(store.all_folder_paths() - {"Root"}),
-            "pins": store.pins(), "folders": store.recent_folders(6), "files": listing(store.recent(9))})
+            "count": count, "size": size, "folder_count": len(await _db(store.all_folder_paths) - {"Root"}),
+            "pins": await _db(store.pins), "folders": await _db(store.recent_folders, 6), "files": listing(await _db(store.recent, 9))})
 
     async def recent(_request):
         try:
             limit = min(max(int(_request.query.get("limit", 60)), 1), 600)
         except ValueError:
             limit = 60
-        found = store.recent(limit + 1)
+        found = await _db(store.recent, limit + 1)
         return web.json_response({"files": listing(found[:limit]), "has_more": len(found) > limit})
 
     async def saved(_request):
-        return web.json_response({"pins": store.pins(), "files": listing(store.favourites())})
+        return web.json_response({"pins": await _db(store.pins), "files": listing(await _db(store.favourites))})
 
     async def duplicates(_request):
         return web.json_response({"groups": [
-            [{**_file_json(r), "folder": r["folder"]} for r in g] for g in store.duplicate_groups()[:50]]})
+            [{**_file_json(r), "folder": r["folder"]} for r in g] for g in (await _db(store.duplicate_groups))[:50]]})
 
     async def pin(request):
         try:
             path = _safe_path((await request.json())["path"])
         except (ValueError, KeyError, TypeError):
             return _bad("Bad request.")
-        if path is None or path == "Root" or not store.folder_exists(path):
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be pinned.", 404)
-        store.toggle_pin(path)
-        return web.json_response({"pinned": path in store.pins()})
+        await _db(store.toggle_pin, path)
+        return web.json_response({"pinned": path in await _db(store.pins)})
 
     async def bulk(request):
         checked = await _batch(request)
@@ -935,7 +943,7 @@ def build_web_app(bot, store: Store, username: str,
         action = body.get("action")
         if action == "favourite":
             for mid in ids:
-                store.update_file(mid, favourite=1)
+                await _db(store.update_file, mid, favourite=1)
         elif action == "rename":
             base = _clean_name(body.get("name"), 180)
             if base is None:
@@ -944,26 +952,26 @@ def build_web_app(bot, store: Store, username: str,
             if not dot:
                 stem, ext = base, ""
             for n, mid in enumerate(ids, 1):
-                rec = store.get_file(mid)
+                rec = await _db(store.get_file, mid)
                 suffix = dot + ext
                 if not dot:
                     own = rec["filename"].rpartition(".")
                     suffix = own[1] + own[2] if own[0] else ""
                 name = f"{stem} {n}{suffix}" if len(ids) > 1 else stem + suffix
                 if name != rec["filename"]:
-                    store.update_file(mid, filename=store.unique_name(rec["folder"], rec["type"], name))
+                    await _db(store.update_file, mid, filename=await _db(store.unique_name, rec["folder"], rec["type"], name))
         elif action == "copy":
             dest = _safe_path(body.get("dest"))
-            if dest is None or not store.folder_exists(dest):
+            if dest is None or not await _db(store.folder_exists, dest):
                 return _bad("That folder does not exist.", 404)
             for done, mid in enumerate(ids):
-                rec = store.get_file(mid)
+                rec = await _db(store.get_file, mid)
                 try:
                     sent = await bot.copy_message(
                         chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
                 except TelegramError:
                     return _bad(f"Telegram stopped after {done} of {len(ids)} copies.", 502)
-                store.add_file({
+                await _db(store.add_file, {
                     **rec, "message_id": sent.message_id, "folder": dest, "stored_at": now_ist_iso(),
                     "favourite": False, "share_token": None, "share_expires_at": None, "share_once": 0})
         else:
@@ -971,7 +979,7 @@ def build_web_app(bot, store: Store, username: str,
         return web.json_response({"done": len(ids)})
 
     async def largest_folders(_request):
-        sizes = [{"path": p, "size": store.tree_size(p)} for p in store.all_folder_paths() if p != "Root"]
+        sizes = [{"path": p, "size": await _db(store.tree_size, p)} for p in await _db(store.all_folder_paths) if p != "Root"]
         return web.json_response({"folders": sorted(sizes, key=lambda f: -f["size"])[:10]})
 
     async def set_type(request):
@@ -980,17 +988,17 @@ def build_web_app(bot, store: Store, username: str,
             mid, kind = body["id"], body["type"]
         except (ValueError, KeyError, TypeError):
             return _bad("Bad request.")
-        rec = store.get_file(mid) if type(mid) is int else None
+        rec = await _db(store.get_file, mid) if type(mid) is int else None
         if rec is None or rec.get("deleted_at"):
             return _bad("That file no longer exists.", 404)
         if kind not in ("photo", "video", "document", "audio", "other"):
             return _bad("Unknown file type.")
-        store.update_file(mid, type=kind)
+        await _db(store.update_file, mid, type=kind)
         return web.json_response({"type": kind})
 
     async def activity(_request):
         return web.json_response({
-            "opened": listing(store.recently_opened()), "ended": store.ended_shares(), "expired": store.expired_shares(),
+            "opened": listing(await _db(store.recently_opened)), "ended": await _db(store.ended_shares), "expired": await _db(store.expired_shares),
             "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
 
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
@@ -1025,7 +1033,7 @@ def build_web_app(bot, store: Store, username: str,
         ids, _body = checked
         left_in_archive = 0
         for mid in ids:
-            store.hard_delete_file(mid)
+            await _db(store.hard_delete_file, mid)
             try:
                 await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=mid)
             except Exception:

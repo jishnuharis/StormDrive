@@ -47,6 +47,8 @@ Configuration is through environment variables.
 | `OWNER_ID` | yes | Your Telegram user ID. The only user who can operate the bot |
 | `DB_PATH` | no | SQLite database path. Default `stormdrive.sqlite` |
 | `API_ID`, `API_HASH` | no | From [my.telegram.org](https://my.telegram.org). Enables previews for videos over 20 MB |
+| `BACKUP_UPLOAD_URL` | no | Base URL for an off-site copy of each daily snapshot. Each file is sent with an HTTP PUT to `<URL>/<file name>` |
+| `BACKUP_UPLOAD_TOKEN` | no | Sent as a bearer token with each off-site PUT |
 
 If `DB_PATH` ends in `.json` (the old format), the bot imports it into a sibling `.sqlite` file on startup. The original JSON file is copied to a `.pre-sqlite.bak.json` backup and is not modified.
 
@@ -104,7 +106,7 @@ The database and its backups live in `/data`.
 ## Data and backups
 
 - The database is SQLite with WAL mode. Each change runs in a transaction, so a tap cannot leave the database half-written.
-- A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk.
+- A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk. If `BACKUP_UPLOAD_URL` is set, each snapshot is also PUT to that location, and the daily message says whether the copy was saved.
 - On startup, if the database cannot be opened, the newest valid snapshot is restored automatically.
 - `/restore` replaces the live database. The previous database is saved as `stormdrive-pre-restore-*.sqlite` in the backups folder first.
 - Menu state (current folder, selections) is kept in memory. It resets when the bot restarts. Your files and metadata do not.

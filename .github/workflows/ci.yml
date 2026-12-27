@@ -17,6 +17,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libmagic1 ffmpeg poppler-utils
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: pip install ruff && ruff check .
       - name: Compile
         run: python -m compileall -q .
       - name: Python tests

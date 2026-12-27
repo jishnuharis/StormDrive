@@ -12,6 +12,9 @@ PAGE_SIZE = 12
 RECENT_N = 12
 TRASH_DAYS = 30
 BACKUP_KEEP = 14
+# Optional off-site copy of each daily snapshot: an HTTP PUT target and an optional bearer token.
+BACKUP_UPLOAD_URL = os.environ.get("BACKUP_UPLOAD_URL", "").strip()
+BACKUP_UPLOAD_TOKEN = os.environ.get("BACKUP_UPLOAD_TOKEN", "").strip()
 DUPLICATE_WARN = True
 
 # Telegram callback_data must stay within 64 bytes.

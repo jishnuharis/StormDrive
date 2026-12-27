@@ -28,6 +28,7 @@ from config import (
     OWNER_ID,
 )
 from disk_report import render_disk_report
+import offsite
 from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime
 from store import Store
 
@@ -107,10 +108,12 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         count, total = store.totals()
         store.record_size_snapshot(total, count)
         snap = make_snapshot(store, "auto")
+        copied = await offsite.upload_snapshot(snap)
+        off_site = "off-site copy saved" if copied else ("off-site copy failed" if offsite.enabled() else "")
         with open(snap, "rb") as fh:
             await context.bot.send_document(
                 chat_id=OWNER_ID, document=fh, filename=snap.name,
-                caption=f"🗄 Daily backup: {count} file(s). Trash purged: {removed}.",
+                caption=f"🗄 Daily backup: {count} file(s). Trash purged: {removed}. {off_site}".rstrip(". ") + ".",
             )
     except Exception:
         log.exception("daily job failed")
