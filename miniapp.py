@@ -483,6 +483,23 @@ def build_web_app(bot, store: Store, username: str,
             return _bad(str(exc), 409)
         return web.json_response({"path": child_path(parent_path(path), name)})
 
+    async def move_folder(request):
+        body = await _json(request)
+        path = _safe_path(body.get("path") if body else None)
+        dest = _safe_path(body.get("dest") if body else None)
+        if path is None or path == "Root" or not store.folder_exists(path):
+            return _bad("That folder cannot be moved.", 404)
+        if dest is None or (dest != "Root" and not store.folder_exists(dest)):
+            return _bad("That destination no longer exists.", 404)
+        new_path = child_path(dest, path.rsplit("/", 1)[-1])
+        if new_path == path:
+            return _bad("The folder is already there.", 409)
+        try:
+            store.rename_folder(path, new_path)
+        except ValueError as exc:
+            return _bad(str(exc), 409)
+        return web.json_response({"path": new_path})
+
     async def trash_folder(request):
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
@@ -868,6 +885,7 @@ def build_web_app(bot, store: Store, username: str,
     app.router.add_post("/api/folder/create", create_folder)
     app.router.add_post("/api/folder/rename", rename_folder)
     app.router.add_post("/api/folder/trash", trash_folder)
+    app.router.add_post("/api/folder/move", move_folder)
     app.router.add_get("/api/trash", trash_list)
     app.router.add_get("/api/timeline", timeline)
     app.router.add_get("/api/timeline/files", timeline_files)

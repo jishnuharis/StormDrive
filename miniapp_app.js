@@ -261,7 +261,11 @@
     return `sort=${state.sort}&type=${state.filter}&offset=${offset}`;
   }
 
+  let listSeq = 0;      // newest list request wins
+  let loadingMore = 0;
+
   async function loadFolder(path) {
+    const seq = ++listSeq;
     if (state.path !== path || state.mode !== "folder") endSelecting();
     state.mode = "folder";
     state.path = path;
@@ -272,6 +276,7 @@
     try {
       const res = await api(`/api/folder?path=${encodeURIComponent(path)}&${listParams(0)}`);
       const data = await res.json();
+      if (seq !== listSeq) return;
       renderCrumb();
       renderFolders(data.folders);
       $("files-title").textContent = `${data.total} file(s)`;
@@ -279,10 +284,11 @@
       state.offset = data.files.length;
       renderFiles(data.files, true);
       setStatus(data.folders.length || data.files.length ? "" : "Nothing here yet.");
-    } catch (e) { showError(e); }
+    } catch (e) { if (seq === listSeq) showError(e); }
   }
 
   async function runSearch(q) {
+    const seq = ++listSeq;
     if (state.mode !== "search" || state.query !== q) endSelecting();
     state.mode = "search";
     state.query = q;
@@ -291,6 +297,7 @@
     try {
       const res = await api(`/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${listParams(0)}`);
       const data = await res.json();
+      if (seq !== listSeq) return;
       renderCrumb();
       renderFolders([]);
       $("files-title").textContent = `${data.total} match(es)`;
@@ -298,10 +305,13 @@
       state.offset = data.files.length;
       renderFiles(data.files, true);
       setStatus(data.files.length ? "" : "No matches.");
-    } catch (e) { showError(e); }
+    } catch (e) { if (seq === listSeq) showError(e); }
   }
 
   async function loadMore() {
+    const seq = listSeq;
+    if (loadingMore === seq) return;
+    loadingMore = seq;
     const base = state.mode === "search"
       ? `/api/search?sort=${state.sort}&q=${encodeURIComponent(state.query)}`
       : state.mode === "timeline"
@@ -310,10 +320,12 @@
     try {
       const res = await api(`${base}&${listParams(state.offset)}`);
       const data = await res.json();
+      if (seq !== listSeq) return;
       state.hasMore = data.has_more;
       state.offset += data.files.length;
       renderFiles(data.files, false);
-    } catch (e) { showError(e); }
+    } catch (e) { if (seq === listSeq) showError(e); }
+    finally { if (loadingMore === seq) loadingMore = 0; }
   }
 
   function reload() {
@@ -497,6 +509,24 @@
   }
 
   // ---- folder actions ----
+  async function openFolderMove(path) {
+    try {
+      const { folders } = await (await api("/api/folders")).json();
+      const label = (p) => p.split("/").join(" › ");
+      const targets = folders.filter((d) => d !== path && !d.startsWith(path + "/")
+        && d !== parentOf(path));
+      openSheet(`Move ${path.split("/").pop()} to`, targets.length ? targets.map((dest) =>
+        h("button", { text: label(dest), on: { click: async () => {
+          if (!(await confirmBox(`Move ${label(path)} and everything in it to ${label(dest)}?`.slice(0, 250)))) return;
+          try {
+            const data = await postJson("/api/folder/move", { path, dest });
+            closeSheet();
+            loadFolder(data.path);
+          } catch (e) { closeSheet(); showError(e); }
+        } } })) : [h("div", { text: "No other folder to move it to." })]);
+    } catch (e) { showError(e); }
+  }
+
   function openFolderPanel() {
     if (state.mode !== "folder") { setStatus("Open a folder first."); return; }
     const path = state.path;
@@ -516,6 +546,7 @@
     if (path !== "Root") {
       const renameInput = h("input", { value: path.split("/").pop(), maxlength: "200" });
       children.push(
+        h("button", { text: "Move folder", on: { click: () => openFolderMove(path) } }),
         h("div", { className: "field" }, renameInput,
           h("button", { text: "Rename", on: { click: async () => {
             try {
@@ -913,16 +944,22 @@
     try {
       const { groups } = await (await api("/api/duplicates")).json();
       const boxes = [];
+      const sets = [];
       const rows = groups.flatMap((g) => [h("h3", { text: `${g[0].name} · ${g.length} copies` }),
         ...g.map((f, i) => {
           const box = h("input", { type: "checkbox" });
           box.checked = i > 0;
           boxes.push([box, f]);
+          (sets[g[0].id] ||= []).push(box);
           return h("label", { className: "info" }, box, ` ${f.name} · ${f.folder} · ${fmtSize(f.size)}`);
         })]);
       const clean = async () => {
         const chosen = boxes.filter(([b]) => b.checked).map(([, f]) => f);
         if (!chosen.length) return;
+        if (Object.values(sets).some((set) => set.every((b) => b.checked))) {
+          await confirmBox("Untick at least one copy of each file, so one is kept.");
+          return;
+        }
         const list = chosen.slice(0, 8).map((f) => `${f.folder}/${f.name}`).join("\n");
         if (!(await confirmBox(`Move ${chosen.length} ticked file(s) to Trash?\n${list}`.slice(0, 250)))) return;
         try {
@@ -974,17 +1011,30 @@
   const overlays = () => ["picker", "sheet"].filter((id) => !$(id).hidden);
   const syncBack = () => {
     if (!back) return;
-    if (overlays().length || (state.tab && state.tab !== "home")) back.show(); else back.hide();
+    if (overlays().length || state.selecting || (state.tab && state.tab !== "home")) back.show(); else back.hide();
   };
   back?.onClick(() => {
     const open = overlays()[0];
     if (open === "sheet") closeSheet();
     else if (open) $(open).hidden = true;
+    else if (state.selecting) { endSelecting(); refreshCards(); }
     else if (state.tab === "files" && state.path !== "Root") loadFolder(parentOf(state.path));
     else showTab("home");
   });
   const watcher = new MutationObserver(syncBack);
-  ["picker", "sheet", "view"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
+  ["picker", "sheet", "view", "bar"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
+  document.addEventListener("keydown", (e) => {
+    const open = overlays()[0];
+    if (e.key === "Escape") {
+      if (open === "sheet") closeSheet();
+      else if (open) $(open).hidden = true;
+      else if (state.selecting) { endSelecting(); refreshCards(); }
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && state.selecting && !open
+        && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
+      e.preventDefault();
+      $("all-btn").click();
+    }
+  });
   $("refresh-btn").addEventListener("click", reload);
   $("pin-btn").addEventListener("click", togglePin);
   $("share-folder-btn").addEventListener("click", () => {

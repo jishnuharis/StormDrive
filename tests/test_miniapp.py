@@ -669,3 +669,24 @@ def test_expired_links_are_listed_and_copies_get_no_link(bot_env):
     store.create_share(821, -1)
     assert [s["label"] for s in store.expired_shares()] == ["old.txt"]
     assert all(r["message_id"] != 821 for r in store.active_file_shares())
+
+
+def test_folder_move(bot_env):
+    async def scenario(client):
+        await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Archive"})
+        move = "/api/folder/move"
+        inside = await _json_post(client, move, {"path": "Root/Work", "dest": "Root/Work"})
+        gone = await _json_post(client, move, {"path": "Root/Work", "dest": "Root/Nope"})
+        ok = await _json_post(client, move, {"path": "Root/Work", "dest": "Root/Archive"})
+        same = await _json_post(client, move, {"path": "Root/Archive/Work", "dest": "Root/Archive"})
+        await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Work"})
+        clash = await _json_post(client, move, {"path": "Root/Work", "dest": "Root/Archive"})
+        trashed = await _json_post(client, "/api/folder/trash", {"path": "Root/Archive/Work"})
+        unsigned = await client.post(move, json={"path": "Root/Archive", "dest": "Root/Work"})
+        return inside[0], gone[0], ok, same[0], clash[0], trashed, unsigned.status
+
+    inside, gone, ok, same, clash, trashed, unsigned = _session(bot_env, scenario)
+    assert inside == 409 and gone == 404 and same == 409 and clash == 409
+    assert ok[1]["path"] == "Root/Archive/Work"
+    assert trashed[1]["trashed"] == 2  # both files moved with the folder
+    assert unsigned in (401, 403)
