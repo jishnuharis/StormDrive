@@ -509,21 +509,24 @@
   }
 
   // ---- folder actions ----
-  async function openFolderMove(path) {
+  async function openFolderMove(path, mode = "move") {
+    const copy = mode === "copy";
+    const verb = copy ? "Copy" : "Move";
     try {
       const { folders } = await (await api("/api/folders")).json();
       const label = (p) => p.split("/").join(" › ");
       const targets = folders.filter((d) => d !== path && !d.startsWith(path + "/")
         && d !== parentOf(path));
-      openSheet(`Move ${path.split("/").pop()} to`, targets.length ? targets.map((dest) =>
+      openSheet(`${verb} ${path.split("/").pop()} to`, targets.length ? targets.map((dest) =>
         h("button", { text: label(dest), on: { click: async () => {
-          if (!(await confirmBox(`Move ${label(path)} and everything in it to ${label(dest)}?`.slice(0, 250)))) return;
+          if (!(await confirmBox(`${verb} ${label(path)} and everything in it to ${label(dest)}?`.slice(0, 250)))) return;
+          if (copy) openSheet("Copying. Keep this open.", []);
           try {
-            const data = await postJson("/api/folder/move", { path, dest });
+            const data = await postJson(`/api/folder/${mode}`, { path, dest });
             closeSheet();
             loadFolder(data.path);
           } catch (e) { closeSheet(); showError(e); }
-        } } })) : [h("div", { text: "No other folder to move it to." })]);
+        } } })) : [h("div", { text: `No other folder to ${mode} it to.` })]);
     } catch (e) { showError(e); }
   }
 
@@ -547,6 +550,7 @@
       const renameInput = h("input", { value: path.split("/").pop(), maxlength: "200" });
       children.push(
         h("button", { text: "Move folder", on: { click: () => openFolderMove(path) } }),
+        h("button", { text: "Copy folder", on: { click: () => openFolderMove(path, "copy") } }),
         h("div", { className: "field" }, renameInput,
           h("button", { text: "Rename", on: { click: async () => {
             try {

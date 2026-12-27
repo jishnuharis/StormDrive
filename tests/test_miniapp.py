@@ -690,3 +690,20 @@ def test_folder_move(bot_env):
     assert ok[1]["path"] == "Root/Archive/Work"
     assert trashed[1]["trashed"] == 2  # both files moved with the folder
     assert unsigned in (401, 403)
+
+
+def test_folder_copy(bot_env):
+    async def scenario(client):
+        await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Backup"})
+        url = "/api/folder/copy"
+        into_self = await _json_post(client, url, {"path": "Root/Work", "dest": "Root/Work"})
+        ok = await _json_post(client, url, {"path": "Root/Work", "dest": "Root/Backup"})
+        again = await _json_post(client, url, {"path": "Root/Work", "dest": "Root/Backup"})
+        old = await _json_post(client, "/api/folder/trash", {"path": "Root/Work"})
+        new = await _json_post(client, "/api/folder/trash", {"path": "Root/Backup/Work"})
+        return into_self[0], ok, again[0], old, new
+
+    into_self, ok, again, old, new = _session(bot_env, scenario)
+    assert into_self == 409 and again == 409
+    assert ok[1] == {"path": "Root/Backup/Work", "copied": 2}
+    assert old[1]["trashed"] == 2 and new[1]["trashed"] == 2  # originals kept, copies recorded

@@ -21,6 +21,7 @@ short-lived link, and the bot sends the file when it is opened.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -500,6 +501,53 @@ def build_web_app(bot, store: Store, username: str,
             return _bad(str(exc), 409)
         return web.json_response({"path": new_path})
 
+    copy_lock = asyncio.Lock()
+
+    async def _copy_message(mid):
+        for attempt in (1, 2):
+            try:
+                return await bot.copy_message(
+                    chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+            except RetryAfter as exc:
+                wait = getattr(exc.retry_after, "total_seconds", lambda: exc.retry_after)()
+                if attempt == 2 or wait > 60:
+                    raise
+                await asyncio.sleep(wait)
+
+    async def copy_folder(request):
+        body = await _json(request)
+        path = _safe_path(body.get("path") if body else None)
+        dest = _safe_path(body.get("dest") if body else None)
+        if path is None or path == "Root" or not store.folder_exists(path):
+            return _bad("That folder cannot be copied.", 404)
+        if dest is None or (dest != "Root" and not store.folder_exists(dest)):
+            return _bad("That destination no longer exists.", 404)
+        if dest == path or dest.startswith(path + "/"):
+            return _bad("A folder cannot be copied into itself.", 409)
+        if copy_lock.locked():
+            return _bad("Another folder copy is still running.", 409)
+        async with copy_lock:
+            new_path = child_path(dest, path.rsplit("/", 1)[-1])
+            if store.folder_exists(new_path):
+                return _bad("A folder with that name is already there.", 409)
+            inside = lambda p: p == path or p.startswith(path + "/")
+            files = [r for r in store.all_files() if inside(r["folder"])]
+            if len(files) > 50:
+                return _bad("Folder copy is limited to 50 files. Copy a smaller subfolder.", 413)
+            for folder in sorted(p for p in store.all_folder_paths() if inside(p)):
+                store.ensure_folder(new_path + folder[len(path):])
+            for done, rec in enumerate(files):
+                try:
+                    sent = await _copy_message(rec["message_id"])
+                except TelegramError:
+                    return _bad(f"Telegram stopped after {done} of {len(files)} files. "
+                                "Trash the partial copy before retrying.", 502)
+                store.add_file({
+                    **rec, "message_id": sent.message_id,
+                    "folder": new_path + rec["folder"][len(path):], "stored_at": now_ist_iso(),
+                    "favourite": False, "share_token": None, "share_expires_at": None, "share_once": 0})
+        return web.json_response({"path": new_path, "copied": len(files)})
+
     async def trash_folder(request):
         body = await _json(request)
         path = _safe_path(body.get("path") if body else None)
@@ -886,6 +934,7 @@ def build_web_app(bot, store: Store, username: str,
     app.router.add_post("/api/folder/rename", rename_folder)
     app.router.add_post("/api/folder/trash", trash_folder)
     app.router.add_post("/api/folder/move", move_folder)
+    app.router.add_post("/api/folder/copy", copy_folder)
     app.router.add_get("/api/trash", trash_list)
     app.router.add_get("/api/timeline", timeline)
     app.router.add_get("/api/timeline/files", timeline_files)
