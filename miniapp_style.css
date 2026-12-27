@@ -75,3 +75,4 @@ audio { width: 100%; }
 .skeleton { height: 64px; margin: 10px 0; border-radius: 10px; background: var(--card); animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+.panel-thumb { max-width: 160px; margin: 0 auto 8px; }

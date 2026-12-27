@@ -746,7 +746,12 @@ def build_web_app(bot, store: Store, username: str,
             "pins": store.pins(), "folders": store.recent_folders(6), "files": listing(store.recent(9))})
 
     async def recent(_request):
-        return web.json_response({"files": listing(store.recent(60))})
+        try:
+            limit = min(max(int(_request.query.get("limit", 60)), 1), 600)
+        except ValueError:
+            limit = 60
+        found = store.recent(limit + 1)
+        return web.json_response({"files": listing(found[:limit]), "has_more": len(found) > limit})
 
     async def saved(_request):
         return web.json_response({"pins": store.pins(), "files": listing(store.favourites())})
@@ -783,8 +788,13 @@ def build_web_app(bot, store: Store, username: str,
                 stem, ext = base, ""
             for n, mid in enumerate(ids, 1):
                 rec = store.get_file(mid)
-                name = f"{stem} {n}{dot}{ext}" if len(ids) > 1 else base
-                store.update_file(mid, filename=store.unique_name(rec["folder"], rec["type"], name))
+                suffix = dot + ext
+                if not dot:
+                    own = rec["filename"].rpartition(".")
+                    suffix = own[1] + own[2] if own[0] else ""
+                name = f"{stem} {n}{suffix}" if len(ids) > 1 else stem + suffix
+                if name != rec["filename"]:
+                    store.update_file(mid, filename=store.unique_name(rec["folder"], rec["type"], name))
         elif action == "copy":
             dest = _safe_path(body.get("dest"))
             if dest is None or not store.folder_exists(dest):
@@ -802,6 +812,24 @@ def build_web_app(bot, store: Store, username: str,
         else:
             return _bad("Unknown action.")
         return web.json_response({"done": len(ids)})
+
+    async def largest_folders(_request):
+        sizes = [{"path": p, "size": store.tree_size(p)} for p in store.all_folder_paths() if p != "Root"]
+        return web.json_response({"folders": sorted(sizes, key=lambda f: -f["size"])[:10]})
+
+    async def set_type(request):
+        try:
+            body = await request.json()
+            mid, kind = body["id"], body["type"]
+        except (ValueError, KeyError, TypeError):
+            return _bad("Bad request.")
+        rec = store.get_file(mid) if type(mid) is int else None
+        if rec is None or rec.get("deleted_at"):
+            return _bad("That file no longer exists.", 404)
+        if kind not in ("photo", "video", "document", "audio", "other"):
+            return _bad("Unknown file type.")
+        store.update_file(mid, type=kind)
+        return web.json_response({"type": kind})
 
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:
@@ -833,6 +861,8 @@ def build_web_app(bot, store: Store, username: str,
     for route, handler in (("home", home), ("recent", recent), ("saved", saved), ("duplicates", duplicates)):
         app.router.add_get(f"/api/{route}", handler)
     app.router.add_post("/api/pin", pin)
+    app.router.add_post("/api/type", set_type)
+    app.router.add_get("/api/largest-folders", largest_folders)
     app.router.add_post("/api/bulk", bulk)
     app.router.add_post("/api/upload", upload)
     app.router.add_post("/api/share", share)

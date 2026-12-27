@@ -338,9 +338,24 @@
         } catch (e) { showError(e); }
       });
 
+      const picture = h("div", { className: "thumb panel-thumb", text: f.type });
+      loadThumb(id, picture);
       openSheet(f.type + " file", [
+        picture,
+        (() => {
+          const kind = h("select", {}, ...["photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: "Type: " + v })));
+          kind.value = f.type;
+          kind.addEventListener("change", async () => {
+            try {
+              await postJson("/api/type", { id, type: kind.value });
+              reload();
+              openFilePanel(id);
+            } catch (e) { showError(e); }
+          });
+          return kind;
+        })(),
         h("div", { className: "info" },
-          `${fmtSize(f.size) || "size unknown"} · stored ${String(f.stored_at || "").slice(0, 10)} · in ${f.folder.split("/").join(" › ")}`),
+          `${fmtSize(f.size) || "size unknown"} · stored ${String(f.stored_at || "").slice(0, 10)} · in ${f.folder.split("/").join(" › ")}${f.duration ? ` · ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")} long` : ""}`),
         h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } })),
         h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } })),
         h("div", { className: "field" }, noteInput),
@@ -704,6 +719,17 @@
   const folderButtons = (paths) => paths.map((p) => h("button", { className: "folder", text: p.replace(/^Root\//, ""), on: { click: () => openFolder(p) } }));
   const cards = (files) => files.map(fileCard);
 
+  let recentLimit = 60;
+
+  async function openLargest() {
+    try {
+      const { folders } = await (await api("/api/largest-folders")).json();
+      openSheet("Largest folders (known sizes)", folders.length
+        ? folders.map((f) => h("div", { className: "info", text: `${f.path.replace(/^Root\//, "")} · ${fmtSize(f.size) || "0 B"}` }))
+        : [h("div", { className: "info", text: "No folders yet." })]);
+    } catch (e) { showError(e); }
+  }
+
   async function showTab(tab) {
     if (tab !== state.tab) { endSelecting(); refreshCards(); }
     state.tab = tab;
@@ -712,12 +738,13 @@
     $("files-main").hidden = !files;
     $("view").hidden = files;
     document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    syncBack();
     if (files) return;
     const view = $("view");
     if (tab === "more") return view.replaceChildren(...moreView());
     if (!view.children.length) view.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { className: "skeleton" })));
     try {
-      const data = await (await api("/api/" + tab)).json();
+      const data = await (await api("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""))).json();
       if (state.tab !== tab) return;
       releaseThumbs();
       const out = [];
@@ -744,6 +771,7 @@
         });
         days.forEach((list, day) => out.push(...section("Stored " + day, cards(list), "grid")));
         if (!days.size) out.push(...section("Recently stored", [], "grid"));
+        if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
       }
       view.replaceChildren(...out);
       if (tab !== "home") view.prepend(listTools(view));
@@ -794,7 +822,7 @@
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
-      ...section("Storage", [button("Storage overview", openStorage)], "actions"),
+      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest)], "actions"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "grid"), toggle("view", "list", "grid")),
         button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on"))], "actions"),
@@ -837,7 +865,7 @@
   }
   $("all-btn").addEventListener("click", () => {
     const root = state.tab === "files" ? $("files") : $("view");
-    root.querySelectorAll(".file").forEach((c) => state.picked.add(Number(c.dataset.id)));
+    root.querySelectorAll(".file:not([hidden])").forEach((c) => state.picked.add(Number(c.dataset.id)));
     refreshCards(); updateBar();
   });
   $("fav-btn").addEventListener("click", () => state.picked.size && bulk("favourite"));

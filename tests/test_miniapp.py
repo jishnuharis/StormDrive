@@ -609,3 +609,34 @@ def test_smallest_sort_is_accepted(bot_env):
         return res.status, sizes == sorted(sizes)
 
     assert _run(bot_env, scenario) == (200, True)
+
+
+def test_bulk_rename_keeps_extensions(bot_env):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    for mid, name in ((801, "a.jpg"), (802, "b.png")):
+        store.add_file({"message_id": mid, "filename": name, "folder": "Root", "type": "photo"})
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            await client.post("/api/bulk", json={"ids": [801, 802], "action": "rename", "name": "trip"},
+                              headers={"X-Init-Data": signed_init_data()})
+
+    asyncio.run(go())
+    assert [store.get_file(i)["filename"] for i in (801, 802)] == ["trip 1.jpg", "trip 2.png"]
+
+
+def test_new_routes_need_sign_in_and_validate(bot_env):
+    async def scenario(client):
+        head = {"X-Init-Data": signed_init_data()}
+        anon = await client.get("/api/largest-folders")
+        ok = await client.get("/api/largest-folders", headers=head)
+        recent = await client.get("/api/recent?limit=abc", headers=head)
+        bad = await client.post("/api/type", json={"id": True, "type": "photo"}, headers=head)
+        return anon.status, ok.status, recent.status, bad.status
+
+    assert _run(bot_env, scenario) == (401, 200, 200, 404)
