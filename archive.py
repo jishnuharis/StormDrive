@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dbthread import db
+
 import asyncio
 import logging
 import os
@@ -92,7 +94,7 @@ def _is_valid_sqlite(path: Path) -> bool:
 async def purge_expired_trash(bot, store: Store) -> int:
     from config import TRASH_DAYS
 
-    ids = store.purge_trash(TRASH_DAYS)
+    ids = await db(store.purge_trash, TRASH_DAYS)
     for mid in ids:
         try:
             await bot.delete_message(ARCHIVE_CHAT_ID, mid)
@@ -105,9 +107,9 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     store: Store = context.bot_data["store"]
     try:
         removed = await purge_expired_trash(context.bot, store)
-        count, total = store.totals()
-        store.record_size_snapshot(total, count)
-        snap = make_snapshot(store, "auto")
+        count, total = await db(store.totals)
+        await db(store.record_size_snapshot, total, count)
+        snap = await db(make_snapshot, store, "auto")
         copied = await offsite.upload_snapshot(snap)
         off_site = "off-site copy saved" if copied else ("off-site copy failed" if offsite.enabled() else "")
         with open(snap, "rb") as fh:
@@ -121,7 +123,7 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def send_backup(bot, store: Store, label: str, caption: str) -> None:
     """Take a snapshot and send it to the owner's DM, the copy that survives a lost disk."""
-    snap = make_snapshot(store, label)
+    snap = await db(make_snapshot, store, label)
     with open(snap, "rb") as fh:
         await bot.send_document(chat_id=OWNER_ID, document=fh, filename=snap.name, caption=caption)
 
@@ -130,7 +132,7 @@ async def catch_up_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Back up shortly after startup if the last day has no snapshot (a missed 03:00 run)."""
     store: Store = context.bot_data["store"]
     newest = snapshots()[:1]
-    count, _ = store.totals()
+    count, _ = await db(store.totals)
     if not count or (newest and time.time() - newest[0].stat().st_mtime < 24 * 3600):
         return
     try:
@@ -158,8 +160,8 @@ async def startup_notices(app) -> None:
 
 async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     store: Store = context.bot_data["store"]
-    snap = make_snapshot(store, "manual")
-    count, _ = store.totals()
+    snap = await db(make_snapshot, store, "manual")
+    count, _ = await db(store.totals)
     with open(snap, "rb") as fh:
         await update.message.reply_document(
             document=fh, filename=snap.name,
@@ -322,7 +324,7 @@ async def send_disk_report(message, context: ContextTypes.DEFAULT_TYPE) -> None:
     import io
 
     store: Store = context.bot_data["store"]
-    png = render_disk_report(disk_data(store))
+    png = render_disk_report(await db(disk_data, store))
     await message.reply_photo(
         photo=io.BytesIO(png), caption="💾 Disk report",
         reply_markup=InlineKeyboardMarkup([[
@@ -429,7 +431,7 @@ async def _message_state(bot, mid: int) -> str:
 
 
 async def _run_check(bot, store: Store, progress) -> None:
-    records = store.all_files(include_trashed=True)
+    records = await db(store.all_files, include_trashed=True)
     missing, working, unknown = [], set(), 0
     for number, rec in enumerate(records, start=1):
         state = await _message_state(bot, rec["message_id"])
@@ -485,7 +487,7 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     store: Store = context.bot_data["store"]
     todo = [
-        f for f in store.all_files(include_trashed=True)
+        f for f in await db(store.all_files, include_trashed=True)
         if f.get("thumb_file_id") is None or f.get("file_size") is None
         or (f.get("type") in ("video",) and f.get("duration") is None)
         or f.get("send_file_id") is None
@@ -558,7 +560,7 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
                 changes["thumb_file_id"] = photo.file_id
                 changes["file_unique_id"] = photo.file_unique_id
             if changes:
-                store.update_file(mid, **changes)
+                await db(store.update_file, mid, **changes)
             merged = {**rec, **changes}
             if media is not None and needs_preview(merged):
                 if await make_preview(context.bot, merged, media.file_id):

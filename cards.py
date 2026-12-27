@@ -7,6 +7,8 @@ moves edit the same message, so each place has one browser message in the chat.
 
 from __future__ import annotations
 
+from dbthread import db
+
 import asyncio
 import io
 import logging
@@ -169,8 +171,8 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
     ``st['view_ids']`` so the other handlers see the same ordering.
     """
     path = normalize_path(st["path"])
-    folders = store.list_subfolders(path)
-    files = store.list_files(path, sort=st["sort"])
+    folders = await db(store.list_subfolders, path)
+    files = await db(store.list_files, path, sort=st["sort"])
     files = favourites_first(files, st["sort"])
     st["children"] = folders
     st["view_ids"] = [f["message_id"] for f in files]
@@ -190,7 +192,7 @@ async def build_browse(bot, store, st: dict) -> tuple[bytes, str, InlineKeyboard
         picked = {i for i, rec in enumerate(chunk) if rec["message_id"] in st.get("selected", set())}
     photo = render_contact_sheet(list(thumbs), SHEET_COLS, header=header, empty_text=empty, selected=picked)
     caption = _caption(path, chunk, page, total_pages, len(files), st)
-    keyboard = _keyboard(store, path, folders, chunk, page, total_pages, st)
+    keyboard = await db(_keyboard, store, path, folders, chunk, page, total_pages, st)
     return photo, caption, keyboard
 
 
