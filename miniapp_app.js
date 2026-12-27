@@ -65,21 +65,19 @@
   }
   // A ring showing what the stored bytes are made of. There is no quota, so no "percent full".
   function hero(stats) {
-    const ring = svg("svg", { viewBox: "0 0 42 42", width: 108, height: 108 });
     const total = stats.types.reduce((n, t) => n + t.size, 0) || 1;
-    const top = stats.types.slice(0, 4);
+    const top = stats.types.slice(0, 3);
     const rest = total - top.reduce((n, t) => n + t.size, 0);
-    if (stats.types.length > 4) top.push({ type: "rest", size: rest });
-    let done = 0;
+    if (stats.types.length > 3) top.push({ type: "everything else", size: rest });
+    const bar = h("div", { className: "usage", "aria-hidden": "true" });
     const legend = top.map((t, i) => {
-      const part = (100 * t.size) / total;
-      ring.append(svg("circle", { class: "c" + i, cx: 21, cy: 21, r: 15.9155, fill: "none", stroke: "currentColor",
-        "stroke-width": 5, "stroke-dasharray": `${part} ${100 - part}`, "stroke-dashoffset": 25 - done }));
-      done += part;
+      const part = h("i", { className: "c" + i });
+      part.style.width = `${(100 * t.size) / total}%`;
+      bar.append(part);
       return h("span", {}, h("b", { className: "c" + i, text: "●" }), `${t.type} ${fmtSize(t.size) || "0 B"}`);
     });
-    return h("div", { className: "hero" }, ring, h("div", { className: "legend" },
-      h("h2", { text: fmtSize(stats.size) || "0 B" }), ...legend));
+    return h("div", { className: "hero" }, h("h2", { text: fmtSize(stats.size) || "0 B" }), bar,
+      h("div", { className: "legend" }, ...legend));
   }
 
   function buzz() {
@@ -1257,22 +1255,27 @@
   }
 
   function moreView() {
-    const toggle = (key, a, b) => () => { pref(key, pref(key) === a ? b : a); applyPrefs(); showTab("more"); };
-    const theme = () => {
-      const all = ["system", "light", "dark"];
-      pref("theme", all[(all.indexOf(pref("theme") || "system") + 1) % 3]);
-      applyPrefs(); showTab("more");
+    const set = (key, value) => { pref(key, value); applyPrefs(); showTab("more"); };
+    const toggle = (key, a, b) => () => set(key, pref(key) === a ? b : a);
+    const flip = (label, key, on, off, fallback) => {
+      const active = (pref(key) || fallback) === on;
+      return h("button", { className: "setting", role: "switch", "aria-checked": String(active), on: { click: () => set(key, active ? off : on) } },
+        h("span", { text: label }), h("span", { className: "switch" }));
     };
+    const current = pref("theme") || "system";
+    const themes = h("div", { className: "setting" }, h("span", { text: "Theme" }), h("div", { className: "segment" },
+      ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
+        h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), on: { click: () => set("theme", v) } }))));
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
       ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads),
         button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "menu"),
-      ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
-        button("Layout: " + (pref("view") || "list"), toggle("view", "grid", "list")),
-        button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on")),
-        button("Text size: " + (pref("text") === "large" ? "large" : "normal"), toggle("text", "large", "default")),
-        button("Contrast: " + (pref("contrast") === "high" ? "high" : "normal"), toggle("contrast", "high", "default")),
+      ...section("Appearance", [themes,
+        flip("Grid layout", "view", "grid", "list", "list"),
+        flip("Haptics", "haptics", "on", "off", "on"),
+        flip("Large text", "text", "large", "default", "default"),
+        flip("High contrast", "contrast", "high", "default", "default"),
         button("Motion: " + (pref("motion") === "reduced" ? "reduced" : "system"), toggle("motion", "reduced", "default")),
         button("Accent: " + (pref("accent") || "default"), () => {
           const all = ["default", "blue", "orange", "pink"];
