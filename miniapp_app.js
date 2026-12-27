@@ -53,6 +53,10 @@
     link: "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1",
     user: "M12 12a4 4 0 100-8 4 4 0 000 8M4 21a8 8 0 0116 0", cloud: "M7 18a5 5 0 010-10 6 6 0 0111.5 1.5A4 4 0 0118 18z",
     copy: "M9 9h11v11H9zM4 15V4h11", info: "M12 16v-5M12 8h.01M12 3a9 9 0 100 18 9 9 0 000-18",
+    restore: "M4 12a8 8 0 108-8 8 8 0 00-6 2.7L4 9M4 4v5h5", forward: "M9 5l7 7-7 7", pause: "M8 5v14M16 5v14",
+    mute: "M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6",
+    refresh: "M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013 2M19 9a8 8 0 00-13-2", pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v8",
+    sound: "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 010 6", expand: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
     gear: "M12 9a3 3 0 100 6 3 3 0 000-6zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1",
   };
   function svg(tag, attrs) {
@@ -66,9 +70,11 @@
     box.append(svg("path", { d: ICONS[name] || ICONS[{ image: "photo", voice: "audio" }[name]] || ICONS.document }));
     return h("span", { className: "ico" }, box);
   }
-  function folderTile(name, detail, open) {
-    return h("button", { className: "folder", on: { click: open } },
-      icon("files"), h("span", { text: name }), h("small", { text: detail }));
+  const FOLDER_COLORS = ["red", "purple", "blue", "yellow", "orange", "green"];
+  const FOLDER_ICONS = ["folder", "star", "photo", "audio", "document", "video"];
+  function folderTile(name, detail, open, style = {}) {
+    return h("button", { className: "folder" + (style.color ? " tone-" + style.color : ""), on: { click: open } },
+      icon(style.icon || "folder"), h("span", { text: name }), h("small", { text: detail }));
   }
   // A ring showing what the stored bytes are made of. There is no quota, so no "percent full".
   const RING = 2 * Math.PI * 40;
@@ -509,7 +515,7 @@
     const tile = folderTile(f.name, `${f.count} files${f.size ? " · " + fmtSize(f.size) : ""}`, () => {
       if (held) { held = false; return; }
       if (pickedFolders.size) toggleFolder(f.path, tile); else loadFolder(f.path);
-    });
+    }, { color: f.color, icon: f.icon });
     tile.addEventListener("pointerdown", () => {
       held = false;
       timer = setTimeout(() => { held = true; buzz(); endSelecting(); toggleFolder(f.path, tile); }, LONG_PRESS_MS);
@@ -677,12 +683,22 @@
         if (to !== undefined) showPreview(to);
       });
       img.addEventListener("click", () => { if (!swiped) img.classList.toggle("zoom"); });
-      const step = (text, to) => to === undefined ? null : h("button", { text, on: { click: () => showPreview(to) } });
-      openScreen("Preview", [h("p", { className: "info", text: "Tap the picture to zoom. Swipe or use the buttons to move between pictures." }),
+      const at2 = previewIds.indexOf(id);
+      const bar = (glyph, label, to, run) => {
+        const node = h("button", { className: "viewer-btn", "aria-label": label, on: { click: run || (() => showPreview(to)) } },
+          icon(glyph, 22), h("small", { text: label }));
+        if (!run && to === undefined) node.disabled = true;
+        return node;
+      };
+      openScreen("Preview", [
+        h("div", { className: "counter", text: at2 < 0 || previewIds.length < 2 ? "" : `${at2 + 1} / ${previewIds.length}` }),
         h("div", { className: "stage screen-stage" }, img),
-        h("div", { className: "actions" }, step("Previous", prev), step("Next", next),
-          h("button", { className: "primary", text: "Download", on: { click: () => download(id) } }),
-          h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
+        h("div", { className: "viewer-bar" },
+          bar("back", "Previous", prev),
+          bar("download", "Download", undefined, () => download(id)),
+          bar("share", "Share", undefined, () => openShareSheet({ id })),
+          bar("info", "File info", undefined, () => openFilePanel(id)),
+          bar("forward", "Next", next))]);
       viewStep = (dir) => { const to = dir < 0 ? prev : next; if (to !== undefined) showPreview(to); };
     } catch (e) { if (seq === viewSeq) showError(e); }
   }
@@ -750,11 +766,47 @@
         h("button", { text: "File info", on: { click: () => openFilePanel(id) } }));
       if (tag === "video") {
         media.classList.add("player");
-        openScreen("Video", [media, note, controls]);
+        media.removeAttribute("controls");
+        openScreen("Video", [videoDeck(media), note, controls]);
       } else {
         openSheet("Player", [media, note, ...(playlist ? [playlist] : []), controls]);
       }
     } catch (e) { if (seq === viewSeq) showError(e); }
+  }
+
+  // Custom controls for the video page: big centre play button, seek bar, skip, mute and full screen.
+  function videoDeck(media) {
+    const clock = (t) => { t = Math.floor(Number(t) || 0); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+    const seek = h("input", { type: "range", min: "0", max: "1000", value: "0", className: "seek", "aria-label": "Seek" });
+    const time = h("span", { className: "time", text: "0:00 / 0:00" });
+    const toggle = () => (media.paused ? media.play().catch(() => {}) : media.pause());
+    const big = h("button", { className: "vbig", "aria-label": "Play", on: { click: toggle } }, icon("play", 30));
+    const playBtn = h("button", { className: "vbtn primary-round", "aria-label": "Play", on: { click: toggle } }, icon("play", 24));
+    const skip = (d) => () => { media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + d)); };
+    const mute = h("button", { className: "vbtn", "aria-label": "Mute", on: { click: () => { media.muted = !media.muted; paint(); } } }, icon("sound", 22));
+    const full = h("button", { className: "vbtn", "aria-label": "Full screen", on: { click: () => {
+      const enter = media.requestFullscreen || media.webkitRequestFullscreen;
+      if (enter) enter.call(media);
+    } } }, icon("expand", 22));
+    const deck = h("div", { className: "vdeck paused" }, media, big,
+      h("div", { className: "vbar" }, time, seek,
+        h("div", { className: "vrow" }, h("button", { className: "vbtn skip", "aria-label": "Back 10 seconds", on: { click: skip(-10) } }, "-10"),
+          playBtn,
+          h("button", { className: "vbtn skip", "aria-label": "Forward 10 seconds", on: { click: skip(10) } }, "+10"),
+          mute, full)));
+    const paint = () => {
+      const total = media.duration || 0;
+      deck.classList.toggle("paused", media.paused);
+      playBtn.replaceChildren(icon(media.paused ? "play" : "pause", 24));
+      mute.replaceChildren(icon(media.muted ? "mute" : "sound", 22));
+      mute.classList.toggle("on", media.muted);
+      time.textContent = `${clock(media.currentTime)} / ${clock(total)}`;
+      if (!seek.matches(":active")) seek.value = String(total ? Math.round((1000 * media.currentTime) / total) : 0);
+    };
+    seek.addEventListener("input", () => { if (media.duration) media.currentTime = (Number(seek.value) / 1000) * media.duration; });
+    ["play", "pause", "timeupdate", "loadedmetadata", "ended", "volumechange"].forEach((ev) => media.addEventListener(ev, paint));
+    paint();
+    return deck;
   }
 
   async function trashOne(id) {
@@ -831,14 +883,27 @@
     if (state.mode !== "folder") { setStatus("Open a folder first."); return; }
     const path = state.path;
     const newInput = h("input", { placeholder: "New folder name", maxlength: "200" });
+    let color = "blue", iconName = "folder";
+    const colorDots = h("div", { className: "picks colors" });
+    const iconRow = h("div", { className: "picks icons" });
+    const paintPicks = () => {
+      colorDots.replaceChildren(...FOLDER_COLORS.map((c) => h("button", {
+        className: "dot tone-" + c, "aria-label": c + " colour", "aria-pressed": String(c === color),
+        on: { click: () => { color = c; paintPicks(); } } })));
+      iconRow.replaceChildren(...FOLDER_ICONS.map((n) => h("button", {
+        className: "pick", "aria-label": n, "aria-pressed": String(n === iconName),
+        on: { click: () => { iconName = n; paintPicks(); } } }, icon(n, 22))));
+    };
+    paintPicks();
     const children = [
       h("div", { className: "sheet-head" }, icon("folder", 28), h("b", { text: "New folder" }),
-        h("small", { text: "Choose a name for the folder" })),
+        h("small", { text: "Choose a name, a colour and an icon" })),
+      colorDots, iconRow,
       h("div", { className: "info" }, `Current folder: ${path.split("/").join(" › ")}`),
       h("div", { className: "field" }, newInput,
         h("button", { className: "primary", text: "Create", on: { click: async () => {
           try {
-            const data = await postJson("/api/folder/create", { parent: path, name: newInput.value });
+            const data = await postJson("/api/folder/create", { parent: path, name: newInput.value, color, icon: iconName });
             closeSheet();
             setStatus(`Created ${data.path.split("/").pop()}.`);
             loadFolder(data.path);
@@ -928,6 +993,12 @@
         reload();
       } } }));
       if (data.files.length) rows.push(h("button", { className: "danger", text: "Empty Trash", on: { click: () => deleteForever(data.files) } }));
+      rows.forEach((row) => { if (row.classList?.contains("listrow")) row.querySelectorAll("button").forEach((b) => {
+        const label = b.textContent;
+        b.setAttribute("aria-label", label);
+        b.classList.add("icon-action");
+        b.replaceChildren(icon(label === "Restore" ? "restore" : "trash", 20));
+      }); });
       openScreen("Trash", [h("p", { className: "info", text: "Deleted files are kept here for 30 days." }), ...rows]);
     } catch (e) { showError(e); }
   }
@@ -967,6 +1038,17 @@
     } catch (e) { showError(e); }
   }
 
+  // A line of total stored bytes per day, from the daily size history.
+  function trend(rows) {
+    if (rows.length < 2) return h("div", { className: "info", text: "The history fills in one point a day." });
+    const max = Math.max(...rows.map((r) => r.bytes)) || 1;
+    const pts = rows.map((r, i) => `${(10 + (i * 300) / (rows.length - 1)).toFixed(1)},${(130 - (r.bytes * 110) / max).toFixed(1)}`).join(" ");
+    const node = svg("svg", { viewBox: "0 0 320 140", class: "trend", role: "img", "aria-label": "Stored size over time" });
+    node.append(svg("polyline", { points: pts, fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const [lx, ly] = pts.split(" ").pop().split(",");
+    node.append(svg("circle", { cx: lx, cy: ly, r: 4, fill: "currentColor" }));
+    return h("div", { className: "chart" }, node, h("small", { text: `${rows[0].day} to ${rows[rows.length - 1].day}` }));
+  }
   async function openStorage() {
     const path = state.mode === "folder" ? state.path : "Root";
     try {
@@ -980,11 +1062,50 @@
         h("div", { className: "label folder-label" }, icon("folder", 18), h("span", { text: `${f.name} · ${f.count} file(s)` })),
         h("div", { className: "info", text: fmtSize(f.size) }),
         h("button", { text: "Open", on: { click: () => { closeSheet(); loadFolder(f.path); } } })));
+      const history = async (days) => (await (await api(`/api/size-history?days=${days}`)).json()).days;
+      const chart = h("div", { className: "chart-wrap" }, trend(await history(30)));
+      const periods = [["1M", 30], ["3M", 90], ["6M", 180], ["1Y", 365]];
+      const pick = h("div", { className: "segment wide" }, ...periods.map(([label, days], i) => h("button", {
+        text: label, className: i === 0 ? "on" : "", "aria-pressed": String(i === 0),
+        on: { click: async () => {
+          [...pick.children].forEach((b, j) => { b.classList.toggle("on", j === i); b.setAttribute("aria-pressed", String(j === i)); });
+          chart.replaceChildren(trend(await history(days)));
+        } } })));
       openScreen(`Storage: ${data.path.split("/").join(" › ")}`, [
         hero({ size: data.size, types: data.types }),
+        h("h3", { text: "Stored over time" }), pick, chart,
         h("div", { className: "info", text: `${data.count} file(s) in this area` }),
         h("h3", { text: "By type" }), ...types,
         h("h3", { text: "By folder" }), ...folders,
+      ]);
+    } catch (e) { showError(e); }
+  }
+
+  // ---- backup ----
+  async function openBackup() {
+    try {
+      const data = await (await api("/api/activity")).json();
+      const last = data.backups.find((b) => b.age);
+      const status = h("div", { className: "info", role: "status" });
+      const runBtn = h("button", { className: "primary", text: "Run backup" });
+      runBtn.addEventListener("click", async () => {
+        runBtn.disabled = true;
+        status.textContent = "Taking a backup...";
+        try {
+          await postJson("/api/backup", {});
+          status.textContent = "Backup sent to your chat.";
+          openBackup();
+        } catch (e) {
+          status.textContent = "";
+          showError(e);
+        } finally { runBtn.disabled = false; }
+      });
+      openScreen("Backup", [
+        h("div", { className: "backup-card" }, icon("cloud", 40),
+          h("b", { text: last ? "Last backup" : "No backup yet" }),
+          h("small", { text: last ? `${last.status} · ${last.age}` : "Run a backup to keep a copy in your chat." })),
+        h("div", { className: "actions" }, runBtn, button("View history", () => openActivity("backups"))),
+        status,
       ]);
     } catch (e) { showError(e); }
   }
@@ -1062,7 +1183,8 @@
     const rows = queue.map((u) => {
       const btn = (text, fn) => h("button", { text, on: { click: fn } });
       return h("div", { className: "field upload-row" },
-        h("div", { className: "label", text: `${u.file.name} · ${u.folder} · ${u.note}` }),
+        h("div", { className: "label" }, h("span", { text: `${u.file.name} · ${u.folder} · ${u.note}` }),
+          u.state === "active" || u.state === "done" ? h("progress", { max: "100", value: String(u.state === "done" ? 100 : u.progress || 0) }) : null),
         u.state === "waiting" || (u.state === "active" && !u.sent) ? btn("Cancel", () => cancelUpload(u)) : null,
         u.state === "duplicate" ? btn("Keep both", () => requeue(u, true)) : null,
         retryable(u) ? btn("Retry", () => requeue(u, u.force)) : null);
@@ -1087,7 +1209,10 @@
       item.xhr = xhr;
       const finish = (state, note) => { setItem(item, state, note); done(); };
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) setItem(item, "active", `Uploading ${Math.round((100 * e.loaded) / e.total)}%`);
+        if (e.lengthComputable) {
+          item.progress = Math.round((100 * e.loaded) / e.total);
+          setItem(item, "active", `Uploading ${item.progress}%`);
+        }
       };
       xhr.upload.onload = () => { item.sent = true; setItem(item, "active", "Saving to Telegram..."); };
       xhr.onload = () => {
@@ -1237,6 +1362,11 @@
   const cards = (files) => files.map(fileCard);
 
   let recentLimit = 60;
+  let recentView = "all";
+  const recentSwitch = () => h("div", { className: "segment wide" },
+    ...[["all", "All"], ["accessed", "Accessed"]].map(([v, text]) => h("button", {
+      text, className: recentView === v ? "on" : "", "aria-pressed": String(recentView === v),
+      on: { click: () => { recentView = v; showTab("recent"); } } })));
   let savedView = "favs";
 
   async function openLargest() {
@@ -1389,6 +1519,9 @@
           ...section("Pinned folders", folderButtons(data.pins), "folders"),
           ...section("Recently used folders", folderButtons(data.folders), "folders"),
           ...section("Recent files", cards(data.files), "grid"));
+      } else if (tab === "recent" && recentView === "accessed") {
+        const act = await (await api("/api/activity")).json();
+        out.push(recentSwitch(), ...section("Accessed", cards(act.opened), "grid"));
       } else if (tab === "saved") {
         const seg = h("div", { className: "segment wide", role: "tablist" },
           ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {
@@ -1400,6 +1533,7 @@
       } else if (listSort !== "newest" && listSort !== "oldest") {
         out.push(...section("Recently stored", cards(data.files), "grid"));
       } else {
+        if (tab === "recent") out.push(recentSwitch());
         const days = new Map();
         data.files.forEach((f) => {
           const day = String(f.stored_at || "").slice(0, 10) || "Undated";
@@ -1418,8 +1552,10 @@
       view.replaceChildren(...out);
       if (tab !== "home") view.prepend(listTools(view));
     } catch (e) {
-      view.replaceChildren(emptyState("Could not load this", e.message || "Something went wrong.",
-        button("Try again", () => showTab(tab)), true));
+      const offline = !navigator.onLine || /fetch|network/i.test(e.message || "");
+      view.replaceChildren(offline
+        ? emptyState("No internet connection", "Check your connection and try again.", button("Retry", () => showTab(tab)), true)
+        : emptyState("Could not load this", e.message || "Something went wrong.", button("Try again", () => showTab(tab)), true));
     }
   }
 
@@ -1488,7 +1624,7 @@
       profile,
       ...section("Manage", [menuRow("trash", "Trash", openTrash), menuRow("link", "Shared links", openShares),
         menuRow("copy", "Duplicate cleaner", openDuplicates), menuRow("folder", "All folders", openFolders), menuRow("recent", "Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
-      ...section("Storage", [menuRow("chart", "Storage analytics", openStorage), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", () => openActivity("backups"))], "menu"),
+      ...section("Storage", [menuRow("chart", "Storage analytics", openStorage), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", openBackup)], "menu"),
       ...section("Application", [themes,
         flip("Grid layout", "view", "grid", "list", "list"),
         flip("Haptics", "haptics", "on", "off", "on"),
@@ -1518,7 +1654,10 @@
           box.checked = i > 0;
           boxes.push([box, f]);
           (sets[g[0].id] ||= []).push(box);
-          return h("label", { className: "info" }, box, ` ${f.name} · ${f.folder} · ${fmtSize(f.size)}`);
+          const thumb = h("div", { className: "thumb dup-thumb", "data-type": f.type }, icon(f.type, 20));
+          loadThumb(f.id, thumb);
+          return h("label", { className: "dup-row" }, box, thumb,
+            h("span", { className: "dup-meta" }, h("b", { text: f.name }), h("small", { text: `${f.folder} · ${fmtSize(f.size) || "size unknown"}` })));
         })]);
       const clean = async () => {
         const chosen = boxes.filter(([b]) => b.checked).map(([, f]) => f);
@@ -1549,8 +1688,8 @@
       boxes.forEach(([b]) => b.addEventListener("change", count));
       count();
       openScreen("Duplicate cleaner", rows.length ? [h("p", { className: "info", text: "Ticked copies go to Trash. Untick at least one copy of each file." }), total,
-        h("div", { className: "actions" }, button("Keep oldest", keep(false)), button("Keep newest", keep(true))),
-        ...rows, button("Move ticked to Trash", clean)]
+        h("div", { className: "actions" }, button("Keep original", keep(false)), button("Keep newest", keep(true))),
+        ...rows, h("button", { className: "primary", text: "Remove duplicates", on: { click: clean } })]
         : [emptyState("No duplicates found", "Every file in your drive is unique.")]);
     } catch (e) { showError(e); }
   }
@@ -1670,6 +1809,13 @@
     play: "M8 5l11 7-11 7z", share: "M12 15V4m-4 4l4-4 4 4M5 13v7h14v-7",
     download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
   });
+  // Icon row under the path, as on the design board; each icon runs the same action as its menu item.
+  const toolbar = h("div", { className: "toolbar" },
+    h("button", { "aria-label": "Refresh", on: { click: () => $("refresh-btn").click() } }, icon("refresh", 20)),
+    h("button", { "aria-label": "Pin folder", on: { click: () => $("pin-btn").click() } }, icon("pin", 20)),
+    h("button", { "aria-label": "Share folder", on: { click: () => $("share-folder-btn").click() } }, icon("share", 20)),
+    h("button", { "aria-label": "More folder options", on: { click: () => $("tools-btn").click() } }, icon("dots", 20)));
+  document.querySelector("header").append(toolbar);
   $("tools-btn").addEventListener("click", () => setToolsOpen($("folder-tools").hidden));
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {

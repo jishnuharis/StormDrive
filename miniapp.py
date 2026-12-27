@@ -44,7 +44,7 @@ from telegram.error import RetryAfter, TelegramError
 import mtproto
 import services
 from dbthread import db as _db
-from archive import backup_ages, backup_health
+from archive import backup_ages, backup_health, send_backup
 from cards import _cell_bytes, make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR, IST, OWNER_ID
 from media import classify_by_extension, effective_type
@@ -87,6 +87,9 @@ UPLOAD_FORM_ALLOWANCE = 1_000_000  # room for multipart headers around the file
 SHARE_HOURS = (1, 24, 168)
 SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type", "modified")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
+# Folder colours and icons offered when a folder is created; anything else is refused.
+FOLDER_COLORS = ("red", "purple", "blue", "yellow", "orange", "green")
+FOLDER_ICONS = ("folder", "star", "photo", "audio", "document", "video")
 PAGE_SIZE = 60
 PAGE_MAX = 200
 TYPE_GROUPS = {
@@ -298,10 +301,13 @@ def _folder_payload(store: Store, path: str, sort: str, chosen: str,
     """The JSON for one folder page. Blocking: call it through asyncio.to_thread."""
     totals = store.child_totals(path)
     folders = []
+    styles = store.folder_styles()
     for name in store.list_subfolders(path):
         child = normalize_path(f"{path}/{name}")
         count, size = totals.get(child, (0, 0))
-        folders.append({"name": name, "path": child, "count": count, "size": size})
+        style = styles.get(child, {})
+        folders.append({"name": name, "path": child, "count": count, "size": size,
+                        "color": style.get("color", ""), "icon": style.get("icon", "folder")})
     folders.sort(key=lambda f: f["name"].lower())
     if sort in ("size", "smallest"):
         folders.sort(key=lambda f: f["size"], reverse=sort == "size")
@@ -543,6 +549,10 @@ def build_web_app(bot, store: Store, username: str,
         if await _db(store.folder_exists, path):
             return _bad("A folder with that name already exists.", 409)
         await _db(store.create_folder, path)
+        color = body.get("color") if body else None
+        icon_name = body.get("icon") if body else None
+        if color in FOLDER_COLORS and icon_name in FOLDER_ICONS:
+            await _db(store.set_folder_style, path, color, icon_name)
         return web.json_response({"path": path})
 
     async def rename_folder(request):
@@ -1004,6 +1014,24 @@ def build_web_app(bot, store: Store, username: str,
         await _db(store.update_file, mid, type=kind)
         return web.json_response({"type": kind})
 
+    async def size_history_api(request):
+        try:
+            days = int(request.query.get("days", "30"))
+        except ValueError:
+            return _bad("Bad period.")
+        days = min(365, max(1, days))
+        rows = await _db(store.size_history, days)
+        return web.json_response({"days": [{"day": d, "bytes": b} for d, b in rows]})
+
+    async def backup_now(_request):
+        # The same snapshot the bot's /backup command sends, sent to the owner's chat.
+        try:
+            await send_backup(bot, store, "manual", "Manual backup from the mini app.")
+        except Exception as e:  # noqa: BLE001 - report any failure to the page
+            log.exception("manual backup failed")
+            return _bad(f"Backup failed: {e}", 502)
+        return web.json_response({"ok": True, "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
+
     async def activity(_request):
         return web.json_response({
             "opened": listing(await _db(store.recently_opened)), "ended": await _db(store.ended_shares), "expired": await _db(store.expired_shares),
@@ -1058,6 +1086,8 @@ def build_web_app(bot, store: Store, username: str,
         app.router.add_get(f"/api/{route}", handler)
     app.router.add_post("/api/pin", pin)
     app.router.add_get("/api/activity", activity)
+    app.router.add_get("/api/size-history", size_history_api)
+    app.router.add_post("/api/backup", backup_now)
     app.router.add_post("/api/type", set_type)
     app.router.add_get("/api/largest-folders", largest_folders)
     app.router.add_post("/api/bulk", bulk)

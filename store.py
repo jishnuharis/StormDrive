@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS folders (
 );
 
 CREATE TABLE IF NOT EXISTS pins (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS folder_style (path TEXT PRIMARY KEY, color TEXT NOT NULL, icon TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS recent_folders (path TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS opened (message_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ended_shares (label TEXT NOT NULL, at TEXT NOT NULL);
@@ -165,6 +166,14 @@ class Store:
 
     def create_folder(self, path: str) -> None:
         self.ensure_folder(path)
+
+    def set_folder_style(self, path: str, color: str, icon: str) -> None:
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO folder_style VALUES (?, ?, ?)", (normalize_path(path), color, icon))
+
+    def folder_styles(self) -> dict[str, dict]:
+        rows = self._query("SELECT path, color, icon FROM folder_style")
+        return {r["path"]: {"color": r["color"], "icon": r["icon"]} for r in rows}
 
     def all_folder_paths(self) -> set[str]:
         paths = {r["path"] for r in self._query("SELECT path FROM folders")}

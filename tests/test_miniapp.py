@@ -781,3 +781,63 @@ def test_bundled_inter_font_is_served_to_the_page(bot_env):
     assert status == 200
     assert ctype.startswith("font/woff2")
     assert magic == b"wOF2"
+
+
+def test_size_history_returns_daily_totals(bot_env):
+    import miniapp
+
+    store = make_store(bot_env)
+    store.record_size_snapshot(1234, 5)
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.get("/api/size-history?days=30", headers={"X-Init-Data": signed_init_data()})
+            return resp.status, await resp.json()
+
+    status, body = asyncio.run(go())
+    assert status == 200
+    assert [d["bytes"] for d in body["days"]] == [1234]
+
+
+def test_manual_backup_sends_a_snapshot_to_the_owner(bot_env):
+    import miniapp
+    from aiohttp.test_utils import TestClient, TestServer
+
+    sent = []
+
+    class Bot(FakeBot):
+        async def send_document(self, chat_id, document, filename, caption, **kw):
+            sent.append((filename, caption))
+            return self._msg()
+
+    store = make_store(bot_env)
+    app = miniapp.build_web_app(Bot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post("/api/backup", json={}, headers={"X-Init-Data": signed_init_data()})
+            return resp.status, await resp.json()
+
+    status, body = asyncio.run(go())
+    assert status == 200 and body["ok"] is True
+    assert len(sent) == 1
+    assert sent[0][0]
+    assert "Manual" in sent[0][1]
+
+
+def test_new_folder_keeps_its_colour_and_icon(bot_env):
+    headers = {"X-Init-Data": signed_init_data()}
+
+    async def scenario(client):
+        made = await client.post("/api/folder/create", json={"parent": "Root", "name": "Trips", "color": "green", "icon": "star"}, headers=headers)
+        listing = await (await client.get("/api/folder?path=Root", headers=headers)).json()
+        refused = await client.post("/api/folder/create", json={"parent": "Root", "name": "Bad", "color": "pink", "icon": "x"}, headers=headers)
+        return made.status, listing["folders"], refused.status, await client.get("/api/folder?path=Root", headers=headers)
+
+    made, folders, refused_status, _ = _run(bot_env, scenario)
+    assert made == 200
+    trips = [f for f in folders if f["name"] == "Trips"]
+    assert trips and trips[0]["color"] == "green" and trips[0]["icon"] == "star"
+    assert refused_status == 200  # an unknown colour is ignored: the folder is still created, without a style
