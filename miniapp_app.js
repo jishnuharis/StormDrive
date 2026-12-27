@@ -113,9 +113,35 @@
     return v.toFixed(i ? 1 : 0) + " " + units[i];
   }
 
+  // Loading and empty states stay in the page; messages go to a toast at the bottom.
   function setStatus(text) {
-    $("status").textContent = text;
-    $("status").hidden = !text;
+    const inline = !text || /^(Loading|Nothing)/.test(text);
+    if (!inline) toast(text);
+    const box = $("status");
+    box.textContent = inline ? text : "";
+    box.hidden = !box.textContent;
+    box.classList.toggle("loading", /^Loading/.test(box.textContent));
+    if (box.textContent === "Nothing here yet." && state.mode === "folder") {
+      box.append(h("button", { text: "Upload a file", on: { click: () => $("upload-input").click() } }));
+    }
+  }
+  let toastTimer = 0;
+  function toast(text, label, run) {
+    let box = $("toast");
+    if (!box) { box = h("div", { id: "toast", role: "status" }); document.body.append(box); }
+    clearTimeout(toastTimer);
+    box.replaceChildren(h("span", { text }));
+    if (label) box.append(h("button", { text: label, on: { click: () => { box.hidden = true; run(); } } }));
+    box.hidden = false;
+    toastTimer = setTimeout(() => { box.hidden = true; }, label ? 8000 : 3500);
+  }
+  function offerUndo(text, ids) {
+    toast(text, "Undo", async () => {
+      try {
+        for (let i = 0; i < ids.length; i += 50) await postJson("/api/restore", { ids: ids.slice(i, i + 50) });
+        reload();
+      } catch (e) { showError(e); }
+    });
   }
 
   function showError(e) { setStatus(e.message || "Something went wrong."); }
@@ -347,7 +373,7 @@
       state.offset = data.files.length;
       renderFiles(data.files, true);
       setStatus(data.folders.length || data.files.length ? "" : "Nothing here yet.");
-    } catch (e) { if (seq === listSeq) showError(e); }
+    } catch (e) { if (seq === listSeq) { setStatus(""); toast(e.message || "Could not load.", "Try again", reload); } }
   }
 
   // Extra search filters, sent with every search and "Load more".
@@ -411,7 +437,7 @@
       state.offset = data.files.length;
       renderFiles(data.files, true);
       setStatus(data.files.length || data.folders?.length ? "" : "No matches.");
-    } catch (e) { if (seq === listSeq) showError(e); }
+    } catch (e) { if (seq === listSeq) { setStatus(""); toast(e.message || "Could not load.", "Try again", reload); } }
   }
 
   async function loadMore() {
@@ -430,7 +456,7 @@
       state.hasMore = data.has_more;
       state.offset += data.files.length;
       renderFiles(data.files, false);
-    } catch (e) { if (seq === listSeq) showError(e); }
+    } catch (e) { if (seq === listSeq) { setStatus(""); toast(e.message || "Could not load.", "Try again", reload); } }
     finally { if (loadingMore === seq) loadingMore = 0; }
   }
 
@@ -632,6 +658,11 @@
       const media = h(tag, { className: "preview", controls: "", playsinline: "", preload: "metadata", src: url });
       closeMini();
       document.querySelectorAll("#sheet audio").forEach(killMedia);
+      media.addEventListener("loadedmetadata", () => {
+        const saved = Number(pref(`at:${id}`)) || 0;
+        if (saved > 5 && saved < media.duration - 5) media.currentTime = saved;
+      }, { once: true });
+      media.addEventListener("timeupdate", () => { if (media.currentTime) pref(`at:${id}`, String(Math.floor(media.currentTime))); });
       media.dataset.name = document.querySelector(`.file[data-id="${id}"] .meta`)?.textContent || "";
       const speed = h("select", { "aria-label": "Playback speed" },
         ...[0.5, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
@@ -680,7 +711,7 @@
     try {
       await postJson("/api/trash", { ids: [id] });
       closeSheet();
-      setStatus("Moved to Trash.");
+      offerUndo("Moved to Trash.", [id]);
       reload();
     } catch (e) { showError(e); }
   }
@@ -693,7 +724,7 @@
     try {
       const data = await postJson("/api/trash", { ids });
       endSelecting();
-      setStatus(`Moved ${data.trashed} file(s) to Trash.`);
+      offerUndo(`Moved ${data.trashed} file(s) to Trash.`, ids);
       reload();
     } catch (e) { showError(e); }
   }
@@ -1189,7 +1220,7 @@
       const doc = await lib.getDocument({ data: await res.arrayBuffer(), isEvalSupported: false }).promise;
       const canvas = h("canvas", { className: "pdf-page" });
       const label = h("span", {});
-      let page = 1, zoom = 1, task = null;
+      let page = Math.min(Number(pref(`pdf:${id}`)) || 1, doc.numPages), zoom = 1, task = null;
       const draw = async () => {
         task?.cancel();
         const sheet = await doc.getPage(page);
@@ -1199,6 +1230,7 @@
         canvas.height = view.height;
         canvas.style.width = `${zoom * 100}%`;
         label.textContent = `${page} / ${doc.numPages}`;
+        pref(`pdf:${id}`, String(page));
         task = sheet.render({ canvasContext: canvas.getContext("2d"), viewport: view });
         await task.promise.catch(() => {}); // a newer draw cancels this one
       };
@@ -1337,14 +1369,13 @@
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
-      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads),
-        button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "menu"),
+      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads), button("Backup status", () => openActivity("backups"))], "menu"),
       ...section("Appearance", [themes,
         flip("Grid layout", "view", "grid", "list", "list"),
         flip("Haptics", "haptics", "on", "off", "on"),
         flip("Large text", "text", "large", "default", "default"),
         flip("High contrast", "contrast", "high", "default", "default"),
-        button("Motion: " + (pref("motion") === "reduced" ? "reduced" : "system"), toggle("motion", "reduced", "default")),
+        flip("Reduce motion", "motion", "reduced", "default", "default"),
         button("Accent: " + (pref("accent") || "default"), () => {
           const all = ["default", "blue", "orange", "pink"];
           pref("accent", all[(all.indexOf(pref("accent") || "default") + 1) % all.length]);
@@ -1490,6 +1521,21 @@
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
   pullToRefresh();
+  Object.assign(ICONS, {
+    sliders: "M4 7h10m4 0h2M4 17h2m4 0h10M16 5v4M8 15v4", dots: "M12 5h.01M12 12h.01M12 19h.01", back: "M15 5l-7 7 7 7",
+  });
+  [["filters-btn", "sliders"], ["tools-btn", "dots"], ["up", "back"]].forEach(([id, name]) => $(id).replaceChildren(icon(name, 20)));
+  // One dock above the tabs, so the player, selection bars and messages never overlap.
+  const dock = h("div", { className: "dock" });
+  dock.append($("bar"), $("folder-bar"), $("mini"));
+  document.body.append(dock);
+  new ResizeObserver(() => document.documentElement.style.setProperty("--dock", `${dock.offsetHeight}px`)).observe(dock);
+  document.addEventListener("click", (e) => {
+    const sheet = $("folder-tools");
+    if (sheet.hidden || e.target.closest("#tools-btn") || (e.target.closest("#folder-tools") && !e.target.closest("button"))) return;
+    sheet.hidden = true;
+    $("tools-btn").setAttribute("aria-expanded", "false");
+  });
   $("folder-pin").addEventListener("click", () => actOnFolders("/api/pin"));
   $("folder-trash").addEventListener("click", () => actOnFolders("/api/folder/trash", "Move these folders and everything in them to Trash?"));
   $("folder-cancel").addEventListener("click", clearFolders);
