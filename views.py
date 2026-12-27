@@ -10,6 +10,7 @@ from telegram import InlineKeyboardMarkup
 from config import IST, PAGE_SIZE, TRASH_DAYS
 from media import effective_type, file_type_emoji, format_bytes, format_duration
 from paths import format_breadcrumb, normalize_path, now_ist_iso
+from timeline import bounds_for
 
 SORTS = {"newest": "🕐 Newest", "oldest": "🕑 Oldest", "alpha": "🔤 A→Z", "size": "📦 Largest"}
 NEXT_SORT = {"newest": "oldest", "oldest": "alpha", "alpha": "size", "size": "newest"}
@@ -81,7 +82,7 @@ def main_menu(pins: list[str] | None = None) -> InlineKeyboardMarkup:
         [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
         [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
         [B("🔖 Tags", callback_data="m:tags"), B("🧹 Duplicates", callback_data="m:dupes")],
-        [B("💾 Disk report", callback_data="m:disk")],
+        [B("🕒 Timeline", callback_data="m:timeline"), B("💾 Disk report", callback_data="m:disk")],
     ])
 
 
@@ -246,6 +247,24 @@ def results_view(title: str, mids_or_recs: list, st: dict, page_key: str = "rp",
     if not mids_or_recs:
         text += "\n<i>Nothing to show.</i>"
     return text, InlineKeyboardMarkup(undo_rows(st) + rows + controls)
+
+
+def timeline_menu(store, now) -> tuple[str, InlineKeyboardMarkup]:
+    quick = []
+    for key in ("t", "w"):
+        title, start, end = bounds_for(key, now)
+        quick.append(B(f"{title} ({len(store.stored_between(start, end))})", callback_data=f"tl:{key}"))
+    rows = [quick]
+    months = store.stored_months()[:12]
+    month_buttons = [
+        B(f"{datetime.strptime(month, '%Y-%m').strftime('%b %Y')} ({count})", callback_data=f"tl:m:{month}")
+        for month, count in months
+    ]
+    rows += [month_buttons[i:i + 2] for i in range(0, len(month_buttons), 2)]
+    text = "🕒 <b>Timeline</b>\nChoose when files were stored."
+    if not months:
+        text += "\n<i>No files stored yet.</i>"
+    return text, InlineKeyboardMarkup(rows + back_menu_rows())
 
 
 def stats_text(store) -> str:

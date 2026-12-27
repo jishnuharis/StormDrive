@@ -62,6 +62,23 @@ def _as_int(value, default: int = 0) -> int:
         return default
 
 
+def _bar_spans(count: int, strip_x: int, strip_w: int) -> list[tuple[int, int]]:
+    """Horizontal extent of each bar in the storage strip.
+
+    Bars are capped in width and centred in their slot, so a few days of
+    history never stretch into one wide block.
+    """
+    if count <= 0:
+        return []
+    slot = max(strip_w // count, _u(4))
+    bar_w = min(_u(14), slot - _u(2))
+    spans = []
+    for i in range(count):
+        x1 = strip_x + i * slot + (slot - bar_w) // 2
+        spans.append((x1, x1 + bar_w))
+    return spans
+
+
 def render_disk_report(data: dict | None) -> bytes:
     """Return the report as PNG bytes. Missing keys fall back to safe defaults."""
     d = data or {}
@@ -273,11 +290,8 @@ def render_disk_report(data: dict | None) -> bytes:
         peak = max(values) or 1
         strip_x, strip_bottom = PAD + _u(12), cy + h - _u(20)
         strip_w = W - PAD * 2 - _u(24)
-        bar_slot = strip_w / max(len(values), 1)
-        for i, v in enumerate(values):
+        for (x1, x2), v in zip(_bar_spans(len(values), strip_x, strip_w), values):
             bar_h = max(_u(2), int((_u(44)) * v / peak))
-            x1 = strip_x + int(i * bar_slot)
-            x2 = max(x1 + _u(2), x1 + int(bar_slot) - _u(2))
             draw.rectangle([x1, strip_bottom - bar_h, x2, strip_bottom], fill=ACCENT)
         first_label = str(history[-min(len(history), 30)][0])
         text(strip_x, cy + h - _u(14), first_label, font=f10, fill=TEXT3)

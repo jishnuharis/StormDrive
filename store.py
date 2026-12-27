@@ -66,7 +66,7 @@ FILE_COLUMNS = (
     "message_id", "filename", "folder", "type", "stored_at", "file_size",
     "favourite", "share_token", "share_expires_at", "duration", "thumb_file_id",
     "card_file_id", "file_unique_id", "deleted_at", "trash_origin",
-    "tags", "note", "share_once",
+    "tags", "note", "share_once", "send_file_id", "send_kind",
 )
 UPDATABLE_COLUMNS = set(FILE_COLUMNS) - {"message_id"}
 
@@ -95,7 +95,8 @@ class Store:
         self._conn.executescript(SCHEMA)
         # Databases made by older versions are missing the newer columns.
         have = {r["name"] for r in self._conn.execute("PRAGMA table_info(files)")}
-        for column, kind in (("tags", "TEXT"), ("note", "TEXT"), ("share_once", "INTEGER")):
+        for column, kind in (("tags", "TEXT"), ("note", "TEXT"), ("share_once", "INTEGER"),
+                             ("send_file_id", "TEXT"), ("send_kind", "TEXT")):
             if column not in have:
                 self._conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
         with self._tx() as c:
@@ -399,6 +400,22 @@ class Store:
             results.append(item)
         results.sort(key=lambda x: x["stored_at"] or "", reverse=True)
         return results
+
+    def stored_between(self, start: str, end: str) -> list[dict]:
+        """Live files stored in [start, end), newest first. Bounds are IST timestamps."""
+        return self._select_files(
+            "deleted_at IS NULL AND stored_at >= ? AND stored_at < ?",
+            (start, end), order="stored_at DESC, message_id DESC",
+        )
+
+    def stored_months(self) -> list[tuple[str, int]]:
+        """(YYYY-MM, live file count) for each month that has files, newest first."""
+        rows = self._query(
+            "SELECT substr(stored_at, 1, 7) AS month, COUNT(*) AS n FROM files "
+            "WHERE deleted_at IS NULL AND stored_at IS NOT NULL "
+            "GROUP BY month ORDER BY month DESC"
+        )
+        return [(r["month"], r["n"]) for r in rows]
 
     def recent(self, n: int) -> list[dict]:
         return self._select_files(

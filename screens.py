@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 
+from datetime import datetime
+
 import views
 from cards import clear_cards, show_browse
-from config import OWNER_ID
+from config import IST, OWNER_ID
 from paths import normalize_path
 from session import render, st_for
 from store import Store
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup
+from timeline import bounds_for
 
 
 async def show_listing(ctx, query, chat_id: int, st: dict) -> None:
@@ -63,3 +66,20 @@ async def show_storage(ctx, query, chat_id: int, st: dict) -> None:
 async def home(ctx, query, chat_id: int) -> None:
     store: Store = ctx.bot_data["store"]
     await render(ctx, query, chat_id, views.home_text(store), views.main_menu(store.pins()))
+
+
+async def show_timeline_menu(ctx, query, chat_id: int) -> None:
+    store: Store = ctx.bot_data["store"]
+    text, kb = views.timeline_menu(store, datetime.now(IST))
+    await render(ctx, query, chat_id, text, kb)
+
+
+async def show_timeline(ctx, query, chat_id: int, st: dict, key: str) -> None:
+    store: Store = ctx.bot_data["store"]
+    bounds = bounds_for(key, datetime.now(IST))
+    if bounds is None:
+        return
+    title, start, end = bounds
+    st.update(results=store.stored_between(start, end), rtitle=title, rpage=0, ret="results",
+              rextra=[[B("◀ Timeline", callback_data="m:timeline")]])
+    await show_results(ctx, query, chat_id, st)

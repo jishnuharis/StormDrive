@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from archive import disk_command
+from inline import on_inline
 from commands import (
     cancel_command,
     help_command,
@@ -40,7 +41,7 @@ __all__ = [
 
 
 def build_handlers():
-    from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
+    from telegram.ext import CallbackQueryHandler, CommandHandler, InlineQueryHandler, MessageHandler, filters
 
     stormfilter = (
         filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO
@@ -57,6 +58,7 @@ def build_handlers():
         CommandHandler("trash", trash_command),
         CommandHandler("disk", disk_command),
         CallbackQueryHandler(on_callback),
+        InlineQueryHandler(on_inline),
         MessageHandler(stormfilter, on_media),
         MessageHandler(filters.TEXT & ~filters.COMMAND, on_text),
     ]

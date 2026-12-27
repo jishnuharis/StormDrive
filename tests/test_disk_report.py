@@ -68,3 +68,22 @@ def test_missing_db_path_still_renders():
 def test_non_numeric_values_fall_back_safely():
     data = render_disk_report({"used_disk": "bad", "total_disk": None, "top5": []})
     assert data.startswith(PNG_SIGNATURE)
+
+
+def test_storage_bars_never_fill_the_strip():
+    from disk_report import _bar_spans
+
+    # One day of history used to stretch across the whole strip.
+    (x1, x2), = _bar_spans(1, 100, 480)
+    assert x2 - x1 <= 14 * 2
+    assert x1 > 100 and x2 < 100 + 480
+
+
+def test_storage_bars_stay_in_order_and_inside_the_strip():
+    from disk_report import _bar_spans
+
+    spans = _bar_spans(30, 100, 480)
+    assert len(spans) == 30
+    assert all(a[1] < b[0] for a, b in zip(spans, spans[1:]))
+    assert spans[0][0] >= 100 and spans[-1][1] <= 100 + 480
+    assert _bar_spans(0, 100, 480) == []

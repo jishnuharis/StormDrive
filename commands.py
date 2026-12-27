@@ -68,8 +68,12 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/check: list files missing from the archive group\n"
         "/cancel: cancel the current prompt\n\n"
         "Tags and notes are on each file. Pin and share folders from Folder options.\n"
+        "Send a file with a caption like /College/CN #exam to file it and tag it.\n"
+        "Timeline on the main menu lists files by day, week or month.\n"
+        "Type @yourbot and some words in any chat to send a stored file. "
+        "Turn on inline mode with /setinline in BotFather first.\n"
         "Send files while in Store mode to save them to the open folder. "
-        "Files sent anywhere else go to Inbox.\n"
+        "Files sent anywhere else go to Inbox, then to Documents, Media or Music by type.\n"
         "Open a file and tap Share to make a timed or one-time link.",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(views.back_menu_rows()),

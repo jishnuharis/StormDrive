@@ -10,6 +10,8 @@ import time
 import uploadq
 import views
 from cards import make_preview, needs_preview
+from captions import parse_caption
+from inbox_rules import route_inbox
 from collections import deque
 from config import ARCHIVE_CHAT_ID
 from media import classify_by_extension, detect_mime, mime_to_type
@@ -221,6 +223,10 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
     if kind is None:
         await msg.reply_text("⚠️ That message has no file I can store.")
         return
+    shortcut_folder, tags, caption_name = parse_caption(msg.caption)
+    if shortcut_folder is not None:
+        folder = shortcut_folder
+        store.create_folder(folder)
     unique = getattr(obj, "file_unique_id", None)
     if not force and unique:
         dups = store.find_duplicates(unique)
@@ -240,7 +246,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         return
 
     file_type = kind
-    filename = (msg.caption or "").strip() or getattr(obj, "file_name", None)
+    filename = caption_name or getattr(obj, "file_name", None)
     if kind == "document":
         filename = filename or f"file_{copied.message_id}"
         ext_type = classify_by_extension(filename)
@@ -283,7 +289,15 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         "duration": duration,
         "thumb_file_id": thumb,
         "file_unique_id": unique,
+        "tags": ",".join(tags) or None,
+        "send_file_id": obj.file_id,  # lets inline mode send the file without copying it
+        "send_kind": kind,
     }
+    if folder == INBOX and shortcut_folder is None:
+        target = route_inbox(filename, file_type)
+        if target is not None:
+            folder = rec["folder"] = target
+            store.create_folder(folder)
     store.add_file(rec)
     if needs_preview(rec):
         await make_preview(ctx.bot, rec, obj.file_id)

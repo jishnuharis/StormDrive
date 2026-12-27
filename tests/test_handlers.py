@@ -54,7 +54,7 @@ class FakeBot:
 
     async def forward_message(self, chat_id, from_chat_id, message_id, **kw):
         self.calls.append(("forward_message", chat_id, from_chat_id, message_id))
-        video = SimpleNamespace(file_size=2048, file_unique_id="fwd-u", duration=75,
+        video = SimpleNamespace(file_size=2048, file_unique_id="fwd-u", duration=75, file_id="fwd-f",
                                 thumbnail=SimpleNamespace(file_id="thumb-fwd"))
         return self._msg(video=video, photo=None, document=None, audio=None, voice=None, sticker=None)
 

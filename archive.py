@@ -485,6 +485,7 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         f for f in store.all_files(include_trashed=True)
         if f.get("thumb_file_id") is None or f.get("file_size") is None
         or (f.get("type") in ("video",) and f.get("duration") is None)
+        or f.get("send_file_id") is None
     ]
     if not todo:
         await update.message.reply_text("✅ Nothing to backfill. Every record already has its details.")
@@ -526,14 +527,18 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
             continue
         try:
             media = None
+            kind = None
             for attr in ("video", "document", "audio", "voice", "sticker"):
                 media = getattr(copied, attr, None)
                 if media is not None:
+                    kind = attr
                     break
             photos = getattr(copied, "photo", None) or []
             photo = photos[-1] if photos else None
             changes: dict = {}
             if media is not None:
+                changes["send_file_id"] = media.file_id
+                changes["send_kind"] = kind
                 if getattr(media, "file_size", None) is not None:
                     changes["file_size"] = media.file_size
                 if getattr(media, "file_unique_id", None):
@@ -544,6 +549,8 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
                 if getattr(media, "duration", None) is not None and rec.get("type") == "video":
                     changes["duration"] = media.duration
             elif photo is not None:
+                changes["send_file_id"] = photo.file_id
+                changes["send_kind"] = "photo"
                 changes["file_size"] = photo.file_size
                 changes["thumb_file_id"] = photo.file_id
                 changes["file_unique_id"] = photo.file_unique_id

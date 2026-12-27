@@ -10,7 +10,16 @@ from archive import send_backup, send_disk_report
 from config import ARCHIVE_CHAT_ID, OWNER_ID, PAGE_SIZE, RECENT_N
 from media import effective_type, format_bytes
 from paths import child_path, normalize_path, parent_path
-from screens import home, show_listing, show_panel, show_results, show_storage, show_trash
+from screens import (
+    home,
+    show_listing,
+    show_panel,
+    show_results,
+    show_storage,
+    show_timeline,
+    show_timeline_menu,
+    show_trash,
+)
 from session import INBOX, render, send_prompt, st_for, user_state
 from sharing import _send_files
 from store import Store
@@ -452,6 +461,9 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         await show_storage(context, query, chat_id, st)
         return
 
+    if data.startswith("tl:"):
+        await show_timeline(context, query, chat_id, st, data[3:])
+        return
     if data.startswith("bd:"):  # reserved for future buttons
         return
     log.warning("unhandled callback: %s", data)
@@ -477,6 +489,8 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
         st.update(pending="search", pending_data=None, rhere=None)
         await send_prompt(ctx, query, chat_id, st, "🔍 Type part of a file name to search.",
                      InlineKeyboardMarkup(views.back_menu_rows()))
+    elif key == "timeline":
+        await show_timeline_menu(ctx, query, chat_id)
     elif key == "bytype":
         text, kb = views.bytype_menu()
         await render(ctx, query, chat_id, text, kb)
