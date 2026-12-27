@@ -159,8 +159,23 @@
     viewSeq++;
     viewStep = null;
     document.querySelectorAll("#sheet video, #sheet audio").forEach((v) => {
-      v.pause(); v.removeAttribute("src"); v.load();
+      if (v.tagName === "AUDIO" && !v.paused && !v.ended) return showMini(v);
+      killMedia(v);
     });
+  }
+  function killMedia(v) { v.pause(); v.removeAttribute("src"); v.load(); }
+  function closeMini() {
+    const bar = $("mini");
+    bar.querySelectorAll("audio").forEach(killMedia);
+    bar.replaceChildren();
+    bar.hidden = true;
+  }
+  // Audio that is playing carries on in a bar above the tabs.
+  function showMini(audio) {
+    closeMini();
+    $("mini").append(h("span", { text: audio.dataset.name || "Now playing" }),
+      h("button", { text: "✕", "aria-label": "Stop playing", on: { click: closeMini } }), audio);
+    $("mini").hidden = false;
   }
 
   let opener = null;
@@ -447,47 +462,50 @@
       };
       favBtn.addEventListener("click", async () => {
         try {
-          const on = favBtn.textContent.startsWith("☆");
-          await postJson("/api/favourite", { id, on });
-          favBtn.textContent = on ? "★ Favourite" : "☆ Favourite";
+          await postJson("/api/favourite", { id, on: !f.favourite });
+          f.favourite = !f.favourite;
+          paintFav(f.favourite);
           reload();
         } catch (e) { showError(e); }
       });
 
-      const picture = h("div", { className: "thumb panel-thumb" }, icon(f.type, 40));
+      const picture = h("div", { className: "thumb panel-thumb" }, icon(f.type, 24));
       loadThumb(id, picture);
-      openSheet(f.name, [
-        picture,
-        h("div", { className: "info" },
-          `${fmtSize(f.size) || "size unknown"} · stored ${String(f.stored_at || "").slice(0, 10)} · in ${f.folder.split("/").join(" › ")}${f.duration ? ` · ${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")} long` : ""}`),
+      const tile = (glyph, label, run) => h("button", { className: "tile", on: { click: run } }, icon(glyph, 22), h("span", { text: label }));
+      const paintFav = (on) => favBtn.replaceChildren(icon("star", 22), h("span", { text: on ? "Unfavourite" : "Favourite" }));
+      favBtn.className = "tile";
+      paintFav(f.favourite);
+      const row = (label, value, ...body) => h("details", {},
+        h("summary", {}, h("span", { text: label }), h("small", { text: value })), ...body);
+      const kind = h("select", { "aria-label": "Type" }, ...["photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v })));
+      kind.value = f.type;
+      kind.addEventListener("change", async () => {
+        try { await postJson("/api/type", { id, type: kind.value }); reload(); openFilePanel(id); } catch (e) { showError(e); }
+      });
+      const ext = f.name.includes(".") ? f.name.split(".").pop().toUpperCase() : f.type;
+      const facts = [["Folder", f.folder.split("/").join(" › ")], ["Size", fmtSize(f.size) || "Unknown"],
+        ["Added", String(f.stored_at || "").slice(0, 10)],
+        ...(f.duration ? [["Length", `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}`]] : [])];
+      const playable = ["video", "audio", "music", "voice"].includes(f.type);
+      openSheet("File", [
+        h("div", { className: "filehead" }, picture,
+          h("div", {}, h("b", { text: f.name }), h("small", { text: `${ext} · ${fmtSize(f.size) || "size unknown"}` }))),
+        h("div", { className: "tiles" },
+          f.type === "photo" || f.type === "image" ? tile("photo", "Preview", () => showPreview(id)) : null,
+          playable ? tile("play", "Play", () => playVideo(id, f.type === "video" ? "video" : "audio")) : null,
+          tile("share", "Share", () => openShareSheet({ id })),
+          tile("download", /\.pdf$/i.test(f.name) ? "View PDF" : "Download", () => download(id)),
+          favBtn),
         h("div", { className: "menu" },
-          favBtn,
-          f.type === "photo" || f.type === "image"
-            ? h("button", { text: "Preview", on: { click: () => showPreview(id) } }) : null,
-          f.type === "video" || f.type === "audio" || f.type === "music" || f.type === "voice"
-            ? h("button", { text: "Play", on: { click: () => playVideo(id, f.type === "video" ? "video" : "audio") } }) : null,
-          h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
-          h("button", { text: "Share", on: { click: () => openShareSheet({ id }) } }),
-          h("button", { text: /\.pdf$/i.test(f.name) ? "View PDF" : "Download", on: { click: () => download(id) } }),
-          h("button", { text: "Open in chat", on: { click: () => openFile(id) } }),
+          row("Rename", "", h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } }))),
+          row("Tags", f.tags.join(", ") || "None", h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } }))),
+          row("Note", f.note ? "Added" : "None", h("div", { className: "field" }, noteInput, h("button", { text: "Save note", on: { click: saveNote } }))),
           h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
-          h("button", { className: "danger", text: "Trash", on: { click: () => trashOne(id) } })),
-        h("details", {}, h("summary", { text: "Edit name, tags, note and type" }),
-          h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } })),
-          h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } })),
-          h("div", { className: "field" }, noteInput, h("button", { text: "Save note", on: { click: saveNote } })),
-        (() => {
-          const kind = h("select", {}, ...["photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: "Type: " + v })));
-          kind.value = f.type;
-          kind.addEventListener("change", async () => {
-            try {
-              await postJson("/api/type", { id, type: kind.value });
-              reload();
-              openFilePanel(id);
-            } catch (e) { showError(e); }
-          });
-          return kind;
-        })()),
+          h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
+          row("Type", f.type, h("div", { className: "field" }, kind)),
+          h("button", { text: "Open in chat", on: { click: () => openFile(id) } })),
+        h("dl", { className: "facts" }, ...facts.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])),
+        h("div", { className: "menu" }, h("button", { className: "danger", text: "Move to Trash", on: { click: () => trashOne(id) } })),
       ]);
     } catch (e) { showError(e); }
   }
@@ -545,6 +563,9 @@
       const url = await playableUrl(id);
       if (seq !== viewSeq) return;
       const media = h(tag, { className: "preview", controls: "", playsinline: "", preload: "metadata", src: url });
+      closeMini();
+      document.querySelectorAll("#sheet audio").forEach(killMedia);
+      media.dataset.name = document.querySelector(`.file[data-id="${id}"] .meta`)?.textContent || "";
       const speed = h("select", { "aria-label": "Playback speed" },
         ...[0.5, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
       speed.value = "1";
@@ -579,7 +600,7 @@
         } } });
         playlist = h("div", { className: "actions" }, h("button", { text: "Previous", on: { click: () => go(-1) } }),
           h("button", { text: "Next", on: { click: () => go(1) } }), mix);
-        media.addEventListener("ended", () => go(1));
+        media.addEventListener("ended", () => { if (media.closest("#mini")) closeMini(); else go(1); });
       }
       openSheet("Player", [media, note, ...(playlist ? [playlist] : []), h("div", { className: "actions" }, speed, loop,
         h("button", { text: "Download", on: { click: () => download(id) } }),
@@ -1357,6 +1378,10 @@
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
   pullToRefresh();
+  Object.assign(ICONS, {
+    play: "M8 5l11 7-11 7z", share: "M12 15V4m-4 4l4-4 4 4M5 13v7h14v-7",
+    download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
+  });
   $("tools-btn").addEventListener("click", () => {
     const tools = $("folder-tools");
     tools.hidden = !tools.hidden;
