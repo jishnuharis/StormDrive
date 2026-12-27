@@ -21,7 +21,7 @@ def test_frame_is_cached_for_a_video_without_thumbnail(bot_env, tmp_path):
 
             return N(download_to_drive=download_to_drive)
 
-    rec = {"message_id": 1, "file_unique_id": "v1", "file_size": 100}
-    assert run(cards.make_video_thumbnail(Bot(), rec, "id"))
-    assert list(cards.THUMB_DIR.glob("v1-cell*"))
-    assert not run(cards.make_video_thumbnail(Bot(), {**rec, "file_size": 30_000_000}, "id"))
+    rec = {"message_id": 1, "file_unique_id": "v1", "file_size": 100, "type": "video"}
+    assert run(cards.make_preview(Bot(), rec, "id"))
+    assert list(cards.THUMB_DIR.glob("v1-src*"))
+    assert not run(cards.make_preview(Bot(), {**rec, "file_size": 30_000_000}, "id"))

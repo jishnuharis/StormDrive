@@ -25,7 +25,7 @@ from media import (
     render_contact_sheet,
     render_thumbnail,
     thumb_cache_path,
-    video_frame,
+    preview_image,
 )
 from paths import child_path, normalize_path
 from views import NEXT_SORT, SORTS, esc, favourites_first, file_label, nav_row, undo_rows
@@ -44,40 +44,49 @@ def _short(name: str, limit: int = NAME_LIMIT) -> str:
     return name if len(name) <= limit else name[: limit - 1] + "…"
 
 
-async def _cell_bytes(bot, rec: dict) -> bytes:
-    """Return a cell-sized JPEG thumbnail for ``rec``, using the disk cache when possible."""
-    cache_key = f"{rec.get('file_unique_id') or rec['message_id']}-cell"
-    path = thumb_cache_path(THUMB_DIR, cache_key)
-    try:
-        if path.exists():
-            return path.read_bytes()
-    except OSError:
-        pass
-    source = None
-    if rec.get("thumb_file_id"):
-        source = await fetch_thumbnail_bytes(bot, rec["thumb_file_id"])
-    jpeg = render_thumbnail(source, effective_type(rec), rec.get("duration"), size=SHEET_CELL)
-    # Never cache a placeholder, so a failed download is retried next time.
-    if source is not None:
-        _write_cell(path, jpeg)
-    return jpeg
+def _source_path(rec: dict):
+    """Cache file for the raw picture behind a card (not the finished card)."""
+    return thumb_cache_path(THUMB_DIR, f"{rec.get('file_unique_id') or rec['message_id']}-src")
 
 
-def _write_cell(path, jpeg: bytes) -> None:
+def _save_source(path, data: bytes) -> None:
     try:
-        path.write_bytes(jpeg)
+        path.write_bytes(data)
     except OSError:
         log.warning("could not write thumbnail cache %s", path.name)
 
 
-async def make_video_thumbnail(bot, rec: dict, file_id: str) -> bool:
-    """Build the cached thumbnail of a video that Telegram sent without one."""
-    frame = await video_frame(bot, file_id, rec.get("file_size"))
-    if frame is None:
+async def _cell_bytes(bot, rec: dict) -> bytes:
+    """Draw the card for ``rec``. Only the downloaded picture is cached, so renames show."""
+    path = _source_path(rec)
+    source = None
+    try:
+        if path.exists():
+            source = path.read_bytes()
+    except OSError:
+        pass
+    if source is None and rec.get("thumb_file_id"):
+        source = await fetch_thumbnail_bytes(bot, rec["thumb_file_id"])
+        if source is not None:
+            _save_source(path, source)
+    return render_thumbnail(source, effective_type(rec), rec.get("duration"), size=SHEET_CELL,
+                            name=rec.get("filename") or "", file_size=rec.get("file_size"))
+
+
+def needs_preview(rec: dict) -> bool:
+    """True for files we can draw a picture for when Telegram sent none."""
+    if rec.get("thumb_file_id"):
         return False
-    key = f"{rec.get('file_unique_id') or rec['message_id']}-cell"
-    jpeg = render_thumbnail(frame, "video", rec.get("duration"), size=SHEET_CELL)
-    _write_cell(thumb_cache_path(THUMB_DIR, key), jpeg)
+    kind = effective_type(rec)
+    return kind in ("video", "audio") or (
+        kind == "document" and (rec.get("filename") or "").lower().endswith(".pdf"))
+
+
+async def make_preview(bot, rec: dict, file_id: str) -> bool:
+    data = await preview_image(bot, file_id, rec.get("file_size"), effective_type(rec))
+    if data is None:
+        return False
+    _save_source(_source_path(rec), data)
     return True
 
 

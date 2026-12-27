@@ -15,7 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus
 from telegram.ext import ContextTypes
 
-from cards import make_video_thumbnail
+from cards import make_preview, needs_preview
 from config import (
     ARCHIVE_CHAT_ID,
     BACKUP_DIR,
@@ -26,7 +26,7 @@ from config import (
     OWNER_ID,
 )
 from disk_report import render_disk_report
-from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime, effective_type
+from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime
 from store import Store
 
 log = logging.getLogger(__name__)
@@ -445,9 +445,8 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if changes:
                 store.update_file(mid, **changes)
             merged = {**rec, **changes}
-            if (media is not None and effective_type(merged) == "video"
-                    and not merged.get("thumb_file_id")):
-                if await make_video_thumbnail(context.bot, merged, media.file_id):
+            if media is not None and needs_preview(merged):
+                if await make_preview(context.bot, merged, media.file_id):
                     made += 1
             done += 1
         finally:
@@ -456,4 +455,4 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             except Exception:
                 pass
     await progress.edit_text(f"Backfill finished: {done} updated, {failed} could not be read, "
-                             f"{made} video thumbnail(s) created.")
+                             f"{made} preview(s) created.")

@@ -257,20 +257,32 @@ log = logging.getLogger(__name__)
 
 THUMB_SIZE = (320, 180)
 
-_PLACEHOLDER_COLORS = {
-    "video": (24, 95, 165),
-    "audio": (15, 110, 86),
-    "image": (133, 79, 39),
-    "photo": (133, 79, 39),
-    "document": (83, 74, 183),
-    "archive": (95, 94, 90),
-    "app": (153, 60, 29),
-    "code": (99, 56, 6),
-    "font": (101, 26, 60),
-    "voice": (15, 110, 86),
-    "sticker": (100, 100, 100),
-    "other": (68, 68, 68),
+# type: (dark background, accent)
+_STYLES = {
+    "video": ((38, 33, 92), (127, 119, 221)),
+    "image": ((4, 52, 44), (29, 158, 117)),
+    "photo": ((4, 52, 44), (29, 158, 117)),
+    "audio": ((75, 21, 40), (237, 147, 177)),
+    "voice": ((75, 21, 40), (237, 147, 177)),
+    "document": ((4, 44, 83), (55, 138, 221)),
+    "archive": ((65, 36, 2), (239, 159, 39)),
+    "app": ((74, 27, 12), (216, 90, 48)),
+    "code": ((23, 52, 4), (99, 153, 34)),
+    "font": ((60, 52, 137), (175, 169, 236)),
+    "sticker": ((68, 68, 68), (179, 179, 179)),
+    "other": ((44, 44, 44), (135, 135, 135)),
 }
+_PDF_STYLE = ((80, 19, 19), (226, 75, 74))
+_SHEET_STYLE = ((23, 52, 4), (99, 153, 34))
+_SLIDE_STYLE = ((74, 27, 12), (216, 90, 48))
+_EXT_STYLES = {
+    ".pdf": _PDF_STYLE,
+    ".xls": _SHEET_STYLE, ".xlsx": _SHEET_STYLE, ".csv": _SHEET_STYLE, ".ods": _SHEET_STYLE,
+    ".ppt": _SLIDE_STYLE, ".pptx": _SLIDE_STYLE, ".odp": _SLIDE_STYLE,
+}
+_TAGS = {"video": "VIDEO", "image": "IMG", "photo": "IMG", "audio": "AUDIO", "voice": "VOICE",
+         "document": "DOC", "archive": "ZIP", "app": "APP", "code": "CODE", "font": "FONT",
+         "sticker": "STICKER", "other": "FILE"}
 
 _FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -307,19 +319,77 @@ def _fit_cover(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     return img.resize(size, Image.Resampling.LANCZOS)
 
 
-def _placeholder(file_type: str, size: tuple[int, int]) -> Image.Image:
-    colour = _PLACEHOLDER_COLORS.get(file_type, _PLACEHOLDER_COLORS["other"])
-    img = Image.new("RGB", size, colour)
+def _style(file_type: str, name: str) -> tuple:
+    ext = Path(name or "").suffix.lower()
+    return _EXT_STYLES.get(ext) or _STYLES.get(file_type, _STYLES["other"])
+
+
+def _tag(file_type: str, name: str) -> str:
+    """Short type label: the extension for files where it says more than the type."""
+    ext = Path(name or "").suffix.lower().lstrip(".")
+    if file_type in ("document", "archive", "app", "code", "font", "other") and 0 < len(ext) <= 5:
+        return ext.upper()
+    return _TAGS.get(file_type, "FILE")
+
+
+def _placeholder(file_type: str, size: tuple[int, int], name: str = "") -> Image.Image:
+    background, accent = _style(file_type, name)
+    img = Image.new("RGB", size, background)
     draw = ImageDraw.Draw(img)
-    label = (file_type or "other").capitalize()
-    font = _load_font(16)
-    bbox = draw.textbbox((0, 0), label, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text(
-        ((size[0] - tw) // 2 - bbox[0], (size[1] - th) // 2 - bbox[1]),
-        label, font=font, fill=(255, 255, 255),
-    )
+    w, h = size
+    cx, cy, u = w // 2, int(h * 0.42), h / 135  # icons are laid out for a 135px high cell
+    light = (242, 242, 246)
+
+    def box(x1, y1, x2, y2):
+        return [cx + x1 * u, cy + y1 * u, cx + x2 * u, cy + y2 * u]
+
+    def shape(*points):
+        return [(cx + x * u, cy + y * u) for x, y in points]
+
+    if file_type == "video":
+        draw.ellipse(box(-27, -27, 27, 27), fill=accent)
+        draw.polygon(shape((-8, -13), (15, 0), (-8, 13)), fill=light)
+    elif file_type in ("audio", "voice"):
+        for i, half in enumerate((10, 24, 16, 32, 20, 9)):
+            x = -33 + i * 12
+            draw.rounded_rectangle(box(x, -half, x + 6, half), radius=3 * u, fill=accent)
+    elif file_type in ("image", "photo"):
+        draw.ellipse(box(-30, -28, -14, -12), fill=light)
+        draw.polygon(shape((-42, 26), (-8, -8), (10, 10), (22, -1), (44, 26)), fill=accent)
+    else:
+        draw.polygon(shape((-27, -34), (11, -34), (27, -18), (27, 34), (-27, 34)), fill=light)
+        draw.polygon(shape((11, -34), (11, -18), (27, -18)), fill=accent)
+        draw.rounded_rectangle(box(-23, 3, 23, 23), radius=3 * u, fill=accent)
+        label = _tag(file_type, name)
+        font = _load_font(max(8, int(13 * u)))
+        draw.text((cx, cy + 13 * u), _fit_text(draw, label, font, int(42 * u)),
+                  font=font, fill=(255, 255, 255), anchor="mm")
     return img
+
+
+def _decorate(img: Image.Image, file_type: str, name: str, meta: str) -> Image.Image:
+    """Add the type tag (top right) and the name strip (bottom)."""
+    accent = _style(file_type, name)[1]
+    base = img.convert("RGBA")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    w, h = base.size
+
+    tag_font = _load_font(13)
+    tag = _tag(file_type, name)
+    tag_w = draw.textlength(tag, font=tag_font)
+    draw.rounded_rectangle([w - tag_w - 20, 6, w - 6, 27], radius=4, fill=accent + (235,))
+    draw.text((w - tag_w - 13, 9), tag, font=tag_font, fill=(255, 255, 255, 255))
+
+    font = _load_font(12)
+    draw.rectangle([0, h - 27, w, h], fill=(0, 0, 0, 170))
+    draw.rectangle([0, h - 29, w, h - 27], fill=accent + (255,))
+    meta_w = draw.textlength(meta, font=font) if meta else 0
+    draw.text((8, h - 21), _fit_text(draw, name, font, w - meta_w - 24), font=font,
+              fill=(255, 255, 255, 255))
+    if meta:
+        draw.text((w - meta_w - 8, h - 21), meta, font=font, fill=(200, 200, 208, 255))
+    return Image.alpha_composite(base, overlay).convert("RGB")
 
 
 def _draw_badge(img: Image.Image, text: str) -> Image.Image:
@@ -350,24 +420,35 @@ def render_thumbnail(
     file_type: str,
     duration: int | None,
     size: tuple[int, int] = THUMB_SIZE,
+    name: str = "",
+    file_size: int | None = None,
 ) -> bytes:
-    """Return a JPEG thumbnail, with a duration badge when duration is given.
+    """Return a JPEG thumbnail card.
 
-    Never raises on bad input: undecodable or missing image data falls back
-    to a coloured placeholder carrying the type name.
+    With a name, the card gets a type tag and a strip showing the name and the
+    duration (or size). Never raises on bad input: undecodable or missing image
+    data falls back to a coloured placeholder with an icon for the type.
     """
     img = None
     if image_bytes:
         try:
             with Image.open(io.BytesIO(image_bytes)) as src:
                 src.load()
-                img = _fit_cover(src.convert("RGB"), size)
+                page = src.convert("RGB")
+                # Keep the top of a tall document page, where the title is.
+                if file_type == "document" and page.height * size[0] > page.width * size[1]:
+                    page = page.crop((0, 0, page.width, page.width * size[1] // size[0]))
+                img = _fit_cover(page, size)
         except Exception:
             img = None
     if img is None:
-        img = _placeholder(file_type, size)
-    if duration is not None:
-        img = _draw_badge(img, format_duration(duration) or "0:00")
+        img = _placeholder(file_type, size, name)
+    length = format_duration(duration)
+    if name:
+        meta = length or (format_bytes(file_size) if file_size is not None else "")
+        img = _decorate(img, file_type, name, meta)
+    elif length is not None:
+        img = _draw_badge(img, length)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85)
     return buf.getvalue()
@@ -472,32 +553,47 @@ async def fetch_thumbnail_bytes(bot, file_id: str, max_bytes: int = 1_000_000) -
 VIDEO_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # largest file the Bot API lets a bot download
 
 
-async def video_frame(bot, file_id: str, file_size: int | None) -> bytes | None:
-    """Grab one frame of a video with ffmpeg. None if too large or on any failure."""
+async def _run_to_end(*command: str) -> bytes:
+    """Run a command and return its output. Empty on timeout."""
+    proc = await asyncio.create_subprocess_exec(
+        *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 30)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return b""
+    return out
+
+
+async def preview_image(bot, file_id: str, file_size: int | None, file_type: str) -> bytes | None:
+    """A video frame, a song's cover art or a PDF's first page.
+
+    None if the file is too large to download or has nothing to show.
+    """
     if file_size and file_size > VIDEO_DOWNLOAD_LIMIT:
         return None
     try:
         tg_file = await bot.get_file(file_id)
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "video"
+            source = Path(tmp) / "file"
             await tg_file.download_to_drive(source)
-            # One second in skips black openers; very short clips need the first frame.
+            if file_type == "document":
+                page = Path(tmp) / "page"
+                await _run_to_end("pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg",
+                                  "-scale-to", "640", str(source), str(page))
+                out = page.with_suffix(".jpg")
+                return out.read_bytes() if out.exists() else None
+            # One second in skips black openers; cover art and short clips need 0.
             for seek in ("1", "0"):
-                proc = await asyncio.create_subprocess_exec(
-                    "ffmpeg", "-v", "error", "-ss", seek, "-i", str(source),
-                    "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-",
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                )
-                try:
-                    frame, _ = await asyncio.wait_for(proc.communicate(), 30)
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    await proc.wait()
-                    return None
+                frame = await _run_to_end(
+                    "ffmpeg", "-v", "error", "-ss", seek, "-i", str(source), "-an",
+                    "-frames:v", "1", "-vf", "scale=640:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-")
                 if frame:
                     return frame
     except Exception:
-        log.warning("could not make a video thumbnail", exc_info=True)
+        log.warning("could not make a preview", exc_info=True)
     return None
 
 
@@ -507,5 +603,5 @@ __all__ = [
     "classify_by_extension", "effective_type", "file_type_emoji",
     "mime_to_type", "detect_mime",
     "format_bytes", "format_duration", "format_uptime", "format_ago",
-    "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes", "video_frame",
+    "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes", "preview_image",
 ]

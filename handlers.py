@@ -16,7 +16,7 @@ from telegram.ext import ContextTypes
 
 import views
 from archive import disk_command, send_backup, send_disk_report
-from cards import clear_cards, make_video_thumbnail, show_browse
+from cards import clear_cards, make_preview, needs_preview, show_browse
 from config import ARCHIVE_CHAT_ID, IST, OWNER_ID, PAGE_SIZE, RECENT_N
 from media import (
     classify_by_extension,
@@ -1302,7 +1302,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
     if kind == "video":
         duration = obj.duration
         thumb = obj.thumbnail.file_id if obj.thumbnail else None
-    elif kind == "document" and obj.thumbnail:
+    elif kind in ("document", "audio") and obj.thumbnail:
         thumb = obj.thumbnail.file_id
     elif kind == "photo":
         thumb = obj.file_id
@@ -1320,8 +1320,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         "file_unique_id": unique,
     }
     store.add_file(rec)
-    if file_type == "video" and not thumb:
-        await make_video_thumbnail(ctx.bot, rec, obj.file_id)
+    if needs_preview(rec):
+        await make_preview(ctx.bot, rec, obj.file_id)
     if folder != INBOX:
         store.touch_folder(folder)
     if run is not None:
