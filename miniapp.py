@@ -62,6 +62,10 @@ STATIC = {
     "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
     "/pdf.min.mjs": ("pdf.min.mjs", "text/javascript; charset=utf-8"),
     "/pdf.worker.min.mjs": ("pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
+    # Inter, bundled so the page needs no third-party font host (the CSP allows only 'self').
+    "/fonts/inter-400.woff2": ("fonts/inter-latin-400-normal.woff2", "font/woff2"),
+    "/fonts/inter-600.woff2": ("fonts/inter-latin-600-normal.woff2", "font/woff2"),
+    "/fonts/inter-700.woff2": ("fonts/inter-latin-700-normal.woff2", "font/woff2"),
 }
 INIT_DATA_MAX_AGE = 60 * 60  # seconds: reopen the drive from the bot after an hour
 LINK_HOURS = 1

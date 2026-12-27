@@ -11,6 +11,7 @@ ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.lock ./
 RUN pip install -r requirements.lock
 COPY *.py miniapp_page.html miniapp_app.js miniapp_style.css pdf.min.mjs pdf.worker.min.mjs ./
+COPY fonts ./fonts
 
 # /data is where the database and backups live. Railway does not accept VOLUME in a Dockerfile:
 # attach a Railway Volume at /data in the service settings instead.

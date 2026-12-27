@@ -769,3 +769,15 @@ def test_sort_by_last_change_and_duplicate_search(bot_env):
 
     listing, dups, script = _session(bot_env, scenario)
     assert listing["files"][0]["id"] == 1 and dups == 200 and script == 200
+
+
+def test_bundled_inter_font_is_served_to_the_page(bot_env):
+    async def scenario(client):
+        resp = await client.get("/fonts/inter-400.woff2")
+        body = await resp.read()
+        return resp.status, resp.headers.get("Content-Type", ""), body[:4]
+
+    status, ctype, magic = _run(bot_env, scenario)
+    assert status == 200
+    assert ctype.startswith("font/woff2")
+    assert magic == b"wOF2"
