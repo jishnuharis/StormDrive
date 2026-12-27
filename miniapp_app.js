@@ -430,7 +430,7 @@
 
   async function loadThumb(id, holder) {
     try {
-      const res = await api(`/api/thumb/${id}`);
+      const res = await api(`/api/thumb/${id}?v=2`);
       const url = URL.createObjectURL(await res.blob());
       thumbUrls.push(url);
       const badge = holder.querySelector(".dur");  // keep the overlay when the picture arrives
