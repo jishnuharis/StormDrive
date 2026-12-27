@@ -4,7 +4,7 @@ from types import SimpleNamespace as N
 
 import pytest
 
-from test_handlers import bot_env, run  # noqa: F401
+from test_handlers import run  # noqa: F401
 
 
 def test_check_reports_only_missing_messages(bot_env):

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from test_handlers import bot_env, run  # noqa: F401
+from test_handlers import run  # noqa: F401
 
 
 def test_json_is_imported_only_once(bot_env, tmp_path):

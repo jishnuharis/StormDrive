@@ -3,7 +3,6 @@
 from types import SimpleNamespace as N
 
 from test_handlers import FakeBot, make_context, make_store, run
-from test_handlers import bot_env  # noqa: F401
 
 
 def test_plain_caption_is_still_the_file_name():

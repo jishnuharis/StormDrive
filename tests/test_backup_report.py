@@ -5,7 +5,7 @@ from types import SimpleNamespace as N
 
 from PIL import Image
 
-from test_handlers import FakeBot, bot_env, make_store, run  # noqa: F401
+from test_handlers import FakeBot, make_store, run  # noqa: F401
 
 
 class Bot(FakeBot):

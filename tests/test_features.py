@@ -3,7 +3,7 @@
 import sqlite3
 from types import SimpleNamespace as N
 
-from test_handlers import FakeBot, FakeQuery, bot_env, make_context, make_store, run  # noqa: F401
+from test_handlers import FakeBot, FakeQuery, make_context, make_store, run  # noqa: F401
 
 
 class Bot(FakeBot):

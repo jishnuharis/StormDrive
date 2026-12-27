@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
-from test_handlers import FakeBot, bot_env, make_store  # noqa: F401
+from test_handlers import FakeBot, make_store  # noqa: F401
 
 TOKEN = "123456:TEST"
 
