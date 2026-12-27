@@ -10,6 +10,7 @@ from telegram import BotCommand, Update
 from telegram.ext import Application, ChatMemberHandler, CommandHandler, filters
 
 import archive
+import miniapp
 from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
 from handlers import build_handlers, resume_uploads, stop_uploads
 from migrate import migrate_from_json
@@ -95,6 +96,7 @@ async def post_init(app: Application) -> None:
     ])
     await archive.startup_notices(app)
     await resume_uploads(app)
+    await miniapp.start(app)
 
 
 def main() -> None:
@@ -104,6 +106,7 @@ def main() -> None:
         .token(BOT_TOKEN)
         .post_init(post_init)
         .post_stop(stop_uploads)
+        .post_shutdown(miniapp.stop)
         .build()
     )
     app.bot_data["store"] = store

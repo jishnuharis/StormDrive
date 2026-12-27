@@ -1,4 +1,5 @@
 python-telegram-bot[job-queue]==22.0
+aiohttp>=3.9
 Pillow>=10.0
 psutil>=5.9
 python-magic>=0.4.27

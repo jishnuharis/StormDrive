@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libmagic1 ffmpe
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY *.py ./
+COPY *.py miniapp_page.html ./
 
 ENV DB_PATH=/data/stormdrive.sqlite
 CMD ["python", "main.py"]
