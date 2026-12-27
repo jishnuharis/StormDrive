@@ -218,3 +218,9 @@ button.primary{background:var(--accent);color:var(--ink);border-color:transparen
 .empty{border-radius:22px}
 #upload-btn{box-shadow:0 10px 26px color-mix(in srgb,var(--accent) 35%,transparent)}
 .setting{font-weight:500}
+
+/* accent row: swatches keep their size and wrap onto their own line instead of being squeezed */
+.setting:has(.swatches){flex-wrap:wrap}
+.setting:has(.swatches)>span{flex:1 1 auto;min-width:0}
+.swatches{flex:1 1 200px;min-width:0;justify-content:flex-end}
+.swatch,.swatch-custom{flex:none;width:30px;height:30px;min-width:30px;min-height:30px;aspect-ratio:1;max-width:none}
