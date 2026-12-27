@@ -51,7 +51,7 @@ class FakeBot:
         self.calls.append(("copy_message", chat_id, from_chat_id, message_id))
         return self._msg()
 
-    async def forward_message(self, chat_id, from_chat_id, message_id):
+    async def forward_message(self, chat_id, from_chat_id, message_id, **kw):
         self.calls.append(("forward_message", chat_id, from_chat_id, message_id))
         video = SimpleNamespace(file_size=2048, file_unique_id="fwd-u", duration=75,
                                 thumbnail=SimpleNamespace(file_id="thumb-fwd"))
@@ -331,7 +331,11 @@ def test_backfill_reads_details_from_forwarded_video(bot_env):
 
     msg = SimpleNamespace(reply_text=reply_text)
     update = SimpleNamespace(effective_user=SimpleNamespace(id=42), message=msg)
-    run(archive.backfill_command(update, ctx))
+    async def go():
+        await archive.backfill_command(update, ctx)
+        await archive._backfill_task
+
+    run(go())
 
     rec = store.get_file(2)  # clip.mp4 has no thumb_file_id, so it is a backfill candidate
     assert rec["file_size"] == 2048

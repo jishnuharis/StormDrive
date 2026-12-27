@@ -400,6 +400,7 @@ async def protect_archive_group(update: Update, context: ContextTypes.DEFAULT_TY
 
 _MISSING_ERRORS = ("message to forward not found", "message to copy not found", "message_id_invalid")
 _check_task: asyncio.Task | None = None
+_backfill_task: asyncio.Task | None = None
 
 
 async def _message_state(bot, mid: int) -> str:
@@ -475,6 +476,10 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 # ---------------------------------------------------------------------------
 
 async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    global _backfill_task
+    if _backfill_task is not None and not _backfill_task.done():
+        await update.message.reply_text("⏳ A backfill is already running.")
+        return
     store: Store = context.bot_data["store"]
     todo = [
         f for f in store.all_files(include_trashed=True)
@@ -484,16 +489,38 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not todo:
         await update.message.reply_text("✅ Nothing to backfill. Every record already has its details.")
         return
-    progress = await update.message.reply_text(f"⏳ Backfilling {len(todo)} record(s). This may take a while.")
+    progress = await update.message.reply_text(
+        f"⏳ Backfilling {len(todo)} record(s). You can keep using the bot.")
+    _backfill_task = asyncio.create_task(_run_backfill(context, store, todo, progress))
+
+
+async def _forward(bot, mid: int):
+    """Forward an archive message to the owner, waiting out the flood limit."""
+    for _ in range(5):
+        try:
+            return await bot.forward_message(
+                chat_id=OWNER_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid,
+                disable_notification=True,
+            )
+        except RetryAfter as exc:
+            wait = exc.retry_after
+            await asyncio.sleep(getattr(wait, "total_seconds", lambda: wait)() + 1)
+    raise RuntimeError("still rate limited")
+
+
+async def _run_backfill(context, store: Store, todo: list[dict], progress) -> None:
     done = failed = made = 0
-    for rec in todo:
+    for number, rec in enumerate(todo, start=1):
         mid = rec["message_id"]
+        if number % 10 == 0:
+            try:
+                await progress.edit_text(f"⏳ Backfilling {number}/{len(todo)}...")
+            except Exception:
+                pass
         try:
             # forward_message (unlike copy_message) returns a full Message,
             # so the media details can be read from it.
-            copied = await context.bot.forward_message(
-                chat_id=OWNER_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid
-            )
+            copied = await _forward(context.bot, mid)
         except Exception:
             failed += 1
             continue
@@ -527,6 +554,9 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 if await make_preview(context.bot, merged, media.file_id):
                     made += 1
             done += 1
+        except Exception:
+            log.warning("backfill failed for %s", mid, exc_info=True)
+            failed += 1
         finally:
             try:
                 await context.bot.delete_message(chat_id=OWNER_ID, message_id=copied.message_id)

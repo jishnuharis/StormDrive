@@ -11,7 +11,7 @@ from telegram.ext import Application, ChatMemberHandler, CommandHandler, filters
 
 import archive
 from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
-from handlers import build_handlers
+from handlers import build_handlers, resume_uploads, stop_uploads
 from migrate import migrate_from_json
 from store import Store
 
@@ -19,8 +19,25 @@ logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", le
 log = logging.getLogger("stormdrive")
 
 
+def _set_aside() -> None:
+    """Keep a copy of the unreadable database and its journal files."""
+    stamp = datetime.now(IST).strftime("%Y%m%d-%H%M%S")
+    for suffix in ("", "-wal", "-shm"):
+        path = DB_FILE.with_name(DB_FILE.name + suffix)
+        if not path.exists():
+            continue
+        copy = path.with_name(f"{DB_FILE.name}.broken-{stamp}{suffix}")
+        shutil.copy2(path, copy)
+        if suffix:  # an old journal would damage the restored database
+            path.unlink()
+
+
 def open_store() -> Store:
-    """Open the database, restoring the newest valid automatic backup if it is corrupt."""
+    """Open the database, restoring the newest valid automatic backup if it fails.
+
+    Never deletes data: the unreadable file is copied first, and with no usable
+    backup the bot stops instead of starting empty.
+    """
     try:
         store = Store(DB_FILE)
         store.totals()
@@ -30,20 +47,33 @@ def open_store() -> Store:
         for candidate in sorted(BACKUP_DIR.glob("stormdrive-*.sqlite"),
                                 key=lambda p: p.stat().st_mtime, reverse=True):
             if archive._is_valid_sqlite(candidate):
+                _set_aside()
                 shutil.copy2(candidate, DB_FILE)
                 log.warning("restored database from %s", candidate.name)
                 return Store(DB_FILE)
-        log.error("no valid backup found; starting an empty database")
-        DB_FILE.unlink(missing_ok=True)
-        return Store(DB_FILE)
+        raise SystemExit(f"Cannot open {DB_FILE} and there is no usable backup. "
+                         "The file has been left as it is.") from exc
 
 
 def build_store() -> Store:
     store = open_store()
     if LEGACY_JSON and LEGACY_JSON.exists():
-        imported = migrate_from_json(LEGACY_JSON, store)
-        log.info("imported %s record(s) from %s", imported, LEGACY_JSON.name)
+        import_legacy_once(store, LEGACY_JSON)
     return store
+
+
+def import_legacy_once(store: Store, json_path) -> None:
+    """Import the old JSON file one time, so deleted files never come back."""
+    marker = json_path.with_name(json_path.name + ".imported")
+    if marker.exists():
+        return
+    # A database that already holds files was filled by an earlier start.
+    if not store.all_files(include_trashed=True):
+        imported = migrate_from_json(json_path, store)
+        if not imported:
+            return
+        log.info("imported %s record(s) from %s", imported, json_path.name)
+    marker.touch()
 
 
 async def post_init(app: Application) -> None:
@@ -64,6 +94,7 @@ async def post_init(app: Application) -> None:
         BotCommand("help", "Help"),
     ])
     await archive.startup_notices(app)
+    await resume_uploads(app)
 
 
 def main() -> None:
@@ -72,6 +103,7 @@ def main() -> None:
         Application.builder()
         .token(BOT_TOKEN)
         .post_init(post_init)
+        .post_stop(stop_uploads)
         .build()
     )
     app.bot_data["store"] = store

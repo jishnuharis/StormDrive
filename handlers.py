@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from telegram import InlineKeyboardButton as B
+from telegram import InlineKeyboardButton as B, Message
 from telegram import InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, RetryAfter
 from telegram.ext import ContextTypes
 
+import uploadq
 import views
 from archive import disk_command, send_backup, send_disk_report
 from cards import clear_cards, make_preview, needs_preview, show_browse
@@ -37,7 +39,7 @@ BATCH_GAP = 15  # seconds of quiet before uploads start a new summary
 STATUS_EVERY = 3  # seconds between progress edits
 COPY_ATTEMPTS = 20  # flood-limit waits allowed per file
 
-upload_queue: deque = deque()  # (msg, folder, force); lost if the bot restarts
+upload_queue: deque = deque()  # (msg, folder, force, row id in uploadq)
 upload_run: dict | None = None
 upload_task: asyncio.Task | None = None
 
@@ -238,6 +240,7 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     st["pending_data"] = None
     dup_queue.pop(update.effective_user.id, None)
     upload_queue.clear()
+    uploadq.clear()
     await update.message.reply_text("❌ Cancelled.",
                                     reply_markup=views.main_menu(context.bot_data["store"].pins()))
 
@@ -1158,10 +1161,12 @@ async def on_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     enqueue_upload(context, update.message, folder)
 
 
-def enqueue_upload(ctx, msg, folder: str, force: bool = False) -> None:
+def enqueue_upload(ctx, msg, folder: str, force: bool = False, row_id: int | None = None) -> None:
     """Add a file to the upload queue and start the worker if it is idle."""
     global upload_run, upload_task
-    upload_queue.append((msg, folder, force))
+    if row_id is None and hasattr(msg, "to_json"):
+        row_id = uploadq.add(msg.to_json(), folder, force)
+    upload_queue.append((msg, folder, force, row_id))
     busy = upload_task is not None and not upload_task.done()
     if not busy and (upload_run is None or time.monotonic() - upload_run["at"] > BATCH_GAP):
         upload_run = {"total": 0, "stored": 0, "dups": 0, "failed": [], "folders": set(),
@@ -1178,6 +1183,30 @@ async def drain_uploads() -> None:
     """Wait until the queue is empty."""
     if upload_task is not None and not upload_task.done():
         await upload_task
+
+
+async def resume_uploads(app) -> int:
+    """Queue again whatever was waiting when the bot last stopped."""
+    rows = uploadq.pending()
+    for row_id, raw, folder, force in rows:
+        try:
+            msg = Message.de_json(json.loads(raw), app.bot)
+        except Exception:
+            log.warning("dropping an unreadable queued upload", exc_info=True)
+            uploadq.remove(row_id)
+            continue
+        enqueue_upload(app, msg, folder, bool(force), row_id)
+    return len(rows)
+
+
+async def stop_uploads(app=None) -> None:
+    """Stop the worker before the bot shuts down; unfinished uploads stay on disk."""
+    if upload_task is not None and not upload_task.done():
+        upload_task.cancel()
+        try:
+            await upload_task
+        except asyncio.CancelledError:
+            pass
 
 
 async def _show_status(ctx, chat_id: int, run: dict, text: str) -> None:
@@ -1214,12 +1243,13 @@ def _summary(run: dict) -> str:
 async def _upload_worker(ctx, chat_id: int) -> None:
     run = upload_run
     while upload_queue:
-        msg, folder, force = upload_queue.popleft()
+        msg, folder, force, row_id = upload_queue.popleft()
         try:
             await store_media(ctx, msg, folder, force, run)
         except Exception:
             log.exception("upload failed")
             run["failed"].append(_name_of(msg))
+        uploadq.remove(row_id)  # not reached if the task is cancelled
         if upload_queue and time.monotonic() - run["shown"] >= STATUS_EVERY:
             await _show_status(ctx, chat_id, run, _progress(run))
     run["at"] = time.monotonic()
