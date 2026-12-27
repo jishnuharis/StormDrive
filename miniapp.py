@@ -70,7 +70,7 @@ MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
 MAX_UPLOAD = 50 * 1000 * 1000  # the Bot API's limit for files a bot sends
 SHARE_HOURS = (1, 24, 168)
-SORTS = ("newest", "oldest", "alpha", "size", "smallest")
+SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
 PAGE_SIZE = 60
 PAGE_MAX = 200
@@ -158,6 +158,11 @@ def _matches_filter(file_type: str, chosen: str) -> bool:
 def _smallest_first(files: list[dict]) -> list[dict]:
     """Smallest first, with unknown sizes at the end."""
     return sorted(files, key=lambda f: (f["size"] is None, f["size"] or 0))
+
+
+def _by_type(files: list[dict]) -> list[dict]:
+    """Grouped by file type, then A to Z."""
+    return sorted(files, key=lambda f: (f["type"], f["name"].lower()))
 
 
 def _page_args(query) -> tuple[int, int, str]:
@@ -316,10 +321,12 @@ def build_web_app(bot, store: Store, username: str,
         folders.sort(key=lambda f: f["name"].lower())
         if sort in ("size", "smallest"):
             folders.sort(key=lambda f: f["size"], reverse=sort == "size")
-        matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort == "smallest" else sort)]
+        matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort in ("smallest", "type") else sort)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
         if sort == "smallest":
             matching = _smallest_first(matching)
+        elif sort == "type":
+            matching = _by_type(matching)
         page = matching[offset:offset + limit]
         return web.json_response({
             "path": path, "folders": folders, "files": page, "total": len(matching),
@@ -373,6 +380,8 @@ def build_web_app(bot, store: Store, username: str,
             matching.sort(key=lambda f: f["size"] or 0, reverse=True)
         elif sort == "smallest":
             matching = _smallest_first(matching)
+        elif sort == "type":
+            matching = _by_type(matching)
         elif sort == "oldest":
             matching.sort(key=lambda f: str(f.get("stored_at")))
         page = matching[offset:offset + limit]
@@ -695,6 +704,8 @@ def build_web_app(bot, store: Store, username: str,
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
         if request.query.get("sort") == "smallest":
             matching = _smallest_first(matching)
+        elif request.query.get("sort") == "type":
+            matching = _by_type(matching)
         page = matching[offset:offset + limit]
         return web.json_response({"title": title, "files": page, "total": len(matching),
                                   "has_more": offset + limit < len(matching), "offset": offset})
@@ -976,6 +987,22 @@ def build_web_app(bot, store: Store, username: str,
     app.router.add_get("/api/timeline/files", timeline_files)
     app.router.add_get("/api/storage", storage)
     app.router.add_get("/api/preview/{id:\\d+}", preview)
+    async def delete_forever(request):
+        checked = await _batch(request, trashed=True)
+        if isinstance(checked, web.Response):
+            return checked
+        ids, _body = checked
+        left_in_archive = 0
+        for mid in ids:
+            store.hard_delete_file(mid)
+            try:
+                await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+            except Exception:
+                log.warning("Could not delete archive message %s", mid, exc_info=True)
+                left_in_archive += 1
+        return web.json_response({"deleted": len(ids), "left_in_archive": left_in_archive})
+
+    app.router.add_post("/api/trash/delete", delete_forever)
     app.router.add_post("/api/stream-token", stream_token)
     app.router.add_get("/stream/{id:\\d+}", stream)
     app.router.add_post("/api/restore", restore)

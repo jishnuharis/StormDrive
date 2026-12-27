@@ -716,6 +716,21 @@
     return Number.isNaN(at) ? "" : ` · ${Math.max(0, Math.ceil(30 - (Date.now() - at) / 864e5))} days left`;
   }
 
+  async function deleteForever(files) {
+    const what = files.length === 1 ? `"${files[0].name}"` : `${files.length} files`;
+    if (!(await confirmBox(`Delete ${what.slice(0, 150)} for good? This cannot be undone.`))) return;
+    let left = 0;
+    try {
+      for (let i = 0; i < files.length; i += 50) {
+        const data = await postJson("/api/trash/delete", { ids: files.slice(i, i + 50).map((f) => f.id) });
+        left += data.left_in_archive;
+      }
+      setStatus(left ? `Deleted from the drive, but ${left} file(s) are still in the Telegram archive.` : "Deleted for good.");
+    } catch (e) { showError(e); }
+    openTrash();
+    reload();
+  }
+
   async function openTrash() {
     try {
       const res = await api("/api/trash");
@@ -729,7 +744,8 @@
                 openTrash();
                 reload();
               } catch (e) { showError(e); }
-            } } })))
+            } } }),
+            h("button", { className: "danger", text: "Delete", on: { click: () => deleteForever([f]) } })))
         : [h("div", { className: "info", text: "Trash is empty." })];
       if (data.files.length > 1) rows.unshift(h("button", { text: "Restore all shown", on: { click: async () => {
         try {
@@ -738,6 +754,7 @@
         openTrash();
         reload();
       } } }));
+      if (data.files.length) rows.push(h("button", { className: "danger", text: "Empty Trash", on: { click: () => deleteForever(data.files) } }));
       openSheet("Trash (kept for 30 days)", rows);
     } catch (e) { showError(e); }
   }
@@ -822,7 +839,11 @@
         ...data.files.map((f) => row(f.name, f, { kind: "file", id: f.id })),
         ...data.folders.map((f) => row("Folder " + f.path.split("/").join(" › "), f, { kind: "folder", path: f.path })),
       ];
-      openSheet("Share links", rows.length ? rows : [h("div", { className: "info", text: "No active links." })]);
+      if (!rows.length) rows.push(h("div", { className: "info", text: "No active links." }));
+      rows.push(h("div", { className: "actions" },
+        h("button", { text: "Revoked and used", on: { click: () => openActivity("ended") } }),
+        h("button", { text: "Expired", on: { click: () => openActivity("expired") } })));
+      openSheet("Share links", rows);
     } catch (e) { showError(e); }
   }
 
@@ -1021,7 +1042,50 @@
       const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
       if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "Could not download. Open it in the chat.");
       window.Telegram.WebApp.openLink(location.origin + url);
+      remember(id);
     } catch (e) { showError(e); }
+  }
+
+  // Download history lives on this device only.
+  function downloadLog() {
+    try { return JSON.parse(localStorage.getItem("downloads")) || []; } catch (e) { return []; }
+  }
+  async function remember(id) {
+    try {
+      const { name } = await (await api(`/api/file/${id}`)).json();
+      const list = [{ id, name, at: Date.now() }, ...downloadLog().filter((d) => d.id !== id)].slice(0, 30);
+      localStorage.setItem("downloads", JSON.stringify(list));
+    } catch (e) { /* history is optional */ }
+  }
+  function openDownloads() {
+    const rows = downloadLog().map((d) => h("div", { className: "listrow" },
+      h("div", { className: "label", text: `${d.name} · ${new Date(d.at).toLocaleString()}` }),
+      h("button", { text: "Download again", on: { click: () => download(d.id) } })));
+    if (rows.length) rows.push(h("button", { text: "Clear history", on: { click: () => {
+      try { localStorage.removeItem("downloads"); } catch (e) { /* nothing to clear */ }
+      openDownloads();
+    } } }));
+    openSheet("Download history", rows.length ? rows : [h("div", { className: "info", text: "Nothing downloaded on this device yet." })]);
+  }
+
+  // Pull down from the very top to refresh.
+  function pullToRefresh() {
+    let start = null;
+    const tg = window.Telegram.WebApp;
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+    document.addEventListener("touchstart", (e) => {
+      const free = window.scrollY <= 0 && e.touches.length === 1 && !state.selecting
+        && !e.target.closest("#sheet, #picker, #tabs, #chips, video, audio, input, select");
+      start = free ? [e.touches[0].clientX, e.touches[0].clientY] : null;
+    }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (!start || !$("sheet").hidden || !$("picker").hidden) return;
+      const dx = e.changedTouches[0].clientX - start[0];
+      const dy = e.changedTouches[0].clientY - start[1];
+      start = null;
+      if (dy < 90 || Math.abs(dx) > dy / 2) return;
+      if (state.tab === "files") reload(); else showTab(state.tab);
+    });
   }
 
   async function openActivity(kind) {
@@ -1100,6 +1164,7 @@
     newest: (a, b) => String(b.stored_at).localeCompare(String(a.stored_at)),
     oldest: (a, b) => String(a.stored_at).localeCompare(String(b.stored_at)),
     name: (a, b) => a.name.localeCompare(b.name),
+    type: (a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name),
     largest: (a, b) => (b.size || 0) - (a.size || 0),
     smallest: (a, b) => (a.size || Infinity) - (b.size || Infinity),
   };
@@ -1107,7 +1172,7 @@
   function listTools(view) {
     const q = h("input", { type: "search", placeholder: "Search this list" });
     const type = h("select", {}, ...["all", "photo", "video", "document", "audio"].map((v) => h("option", { value: v, text: v })));
-    const sort = h("select", {}, ...["newest", "oldest", "name", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
+    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
     const cardsNow = [...view.querySelectorAll(".file")];
     const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
     const apply = () => cardsNow.forEach((c) => {
@@ -1138,7 +1203,7 @@
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
-      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")),
+      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads),
         button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "actions"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "list"), toggle("view", "grid", "list")),
@@ -1290,6 +1355,7 @@
   $("up").addEventListener("click", () => {
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
+  pullToRefresh();
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
     clearTimeout(searchTimer);

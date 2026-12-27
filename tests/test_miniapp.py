@@ -740,3 +740,17 @@ def test_shares_return_links_until_revoked(bot_env):
     assert live["files"][0]["url"] == made[1]["url"]
     assert live["folders"][0]["url"] == folder[1]["url"] and "token" not in live["folders"][0]
     assert after["files"] == [] and unsigned in (401, 403)
+
+
+def test_trashed_file_can_be_deleted_for_good(bot_env):
+    async def scenario(client):
+        live = await _json_post(client, "/api/trash/delete", {"ids": [1]})
+        await _json_post(client, "/api/trash", {"ids": [1]})
+        gone = await _json_post(client, "/api/trash/delete", {"ids": [1]})
+        listing = await (await client.get("/api/trash", headers=SIGNED)).json()
+        by_type = await client.get("/api/folder?path=Root&sort=type", headers=SIGNED)
+        return live[0], gone, listing, by_type.status
+
+    live, gone, listing, status = _session(bot_env, scenario)
+    assert live == 409 and gone[1]["deleted"] == 1
+    assert listing["files"] == [] and status == 200
