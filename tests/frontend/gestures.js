@@ -11,6 +11,6 @@ await p.goto(`http://localhost:${srv.address().port}/`);await p.click("[data-tab
 await p.$eval("#folders .folder",e=>e.dispatchEvent(new PointerEvent("pointerdown")));await wait(800);
 assert.strictEqual(await p.$eval("#folder-bar",e=>e.hidden),false,"no folder selection");await p.click("#folder-cancel");
 await p.evaluate(()=>{document.documentElement.dataset.view="list";const c=document.querySelector("#files .file"),ev=(t,x)=>c.dispatchEvent(new PointerEvent(t,{pointerType:"touch",clientX:x,clientY:10,bubbles:true}));ev("pointerdown",300);ev("pointermove",150);ev("pointerup",150)});
-await wait(200);assert(/Trash/.test(await p.evaluate(()=>window.asked)),"swipe did not ask");
+await wait(200);assert(!(await p.evaluate(()=>window.asked)),"a left swipe must not ask about Trash");
 await p.type("#q","col");await wait(300);assert((await p.$eval(".suggest",e=>e.textContent)).includes("College"),"no suggestion");console.log("gestures ok")}
 catch(e){console.error(e.message);process.exitCode=1}finally{await b.close();srv.close()}});

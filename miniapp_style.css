@@ -173,3 +173,30 @@ button,.chip{min-height:44px}
 @media(min-width:900px){.dock,#toast{left:110px}}
 body.tools-open :is(#tabs,.dock,#upload-btn,#toast){visibility:hidden}
 #tools-btn path{stroke-width:3}
+
+/* full-page screens: covers the drive and the tabs; the toast stays on top so errors are still seen */
+.screen{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--bg);padding-top:env(safe-area-inset-top)}
+.screen[hidden]{display:none}
+.screen-head{display:flex;align-items:center;gap:10px;flex:none;padding:10px 16px;border-bottom:1px solid var(--line)}
+.screen-head h2{flex:1;min-width:0;margin:0;font-size:1.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.screen-head h2:focus{outline:none}
+#screen-back{flex:none;width:44px;height:44px;padding:0;border-radius:50%;font-size:1.5rem;line-height:1}
+.screen-body{flex:1;display:flex;flex-direction:column;gap:10px;overflow-y:auto;width:100%;max-width:960px;margin:0 auto;padding:12px 16px calc(24px + env(safe-area-inset-bottom))}
+.screen-body>.menu,.screen-body>.folders,.screen-body>.grid{margin:0}
+body.screen-open :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view){visibility:hidden}
+@media(min-width:900px){.screen{left:96px}}
+
+/* empty and error states */
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:28px 18px;margin:12px 0;background:var(--card);border-radius:20px;color:var(--hint)}
+.empty b{color:var(--fg);font-size:1rem}
+.empty small{max-width:30ch;line-height:1.4}
+.empty .ico{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.empty.error .ico{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)}
+.empty button{margin-top:6px}
+
+/* picture and video pages */
+.screen-stage{flex:1;min-height:40vh;max-height:none;display:flex;align-items:center;justify-content:center;overflow:auto}
+.screen-stage .preview{max-height:62vh;border-radius:14px}
+.player{width:100%;max-height:56vh;background:#000;border-radius:16px}
+.screen-body .info{margin:0}
+button.primary{background:var(--accent);color:var(--ink);border-color:transparent}

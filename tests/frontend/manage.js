@@ -10,6 +10,6 @@ try{const p=await b.newPage();const errs=[];p.on("pageerror",e=>errs.push(e.mess
 await p.goto(`http://localhost:${srv.address().port}/`);await p.click("[data-tab=more]");
 const press=async t=>{await p.waitForFunction(t=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes(t)),{timeout:4000},t);await p.evaluate(t=>[...document.querySelectorAll("button")].find(b=>b.textContent.includes(t)).click(),t)};
 await press("Duplicate");await press("Keep newest");
-assert.deepStrictEqual(await p.$$eval("#sheet input[type=checkbox]",a=>a.map(x=>x.checked)),[true,false]);
-await press("Close");await press("Shared links");await p.waitForSelector(".share-row",{timeout:4000});assert.deepStrictEqual(errs,[]);console.log("manage ok")}
+assert.deepStrictEqual(await p.$$eval("#screen input[type=checkbox]",a=>a.map(x=>x.checked)),[true,false]);
+await p.click("#screen-back");await press("Shared links");await p.waitForSelector(".share-row",{timeout:4000});assert.deepStrictEqual(errs,[]);console.log("manage ok")}
 catch(e){console.error(e.message);process.exitCode=1}finally{await b.close();srv.close()}});

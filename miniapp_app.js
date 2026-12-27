@@ -187,7 +187,7 @@
   function stopMedia() {
     viewSeq++;
     viewStep = null;
-    document.querySelectorAll("#sheet video, #sheet audio").forEach((v) => {
+    document.querySelectorAll("#sheet video, #sheet audio, #screen video").forEach((v) => {
       if (v.tagName === "AUDIO" && !v.paused && !v.ended) return showMini(v);
       killMedia(v);
     });
@@ -229,6 +229,27 @@
     stopMedia();
     $("sheet").hidden = true;
     opener?.focus?.({ preventScroll: true });
+  }
+
+  // Full-page screens cover the drive and the tabs. The back button returns to the page underneath.
+  function openScreen(title, children) {
+    if (!$("sheet").hidden) closeSheet();
+    stopMedia();
+    $("screen-title").textContent = title;
+    $("screen-body").replaceChildren(...children);
+    $("screen").hidden = false;
+    document.body.classList.add("screen-open");
+    $("screen-title").tabIndex = -1;
+    $("screen-title").focus({ preventScroll: true });
+    syncBack();
+  }
+
+  function closeScreen() {
+    stopMedia();
+    $("screen").hidden = true;
+    $("screen-body").replaceChildren();
+    document.body.classList.remove("screen-open");
+    syncBack();
   }
 
   // ---- drive view ----
@@ -639,9 +660,10 @@
       });
       img.addEventListener("click", () => { if (!swiped) img.classList.toggle("zoom"); });
       const step = (text, to) => to === undefined ? null : h("button", { text, on: { click: () => showPreview(to) } });
-      openSheet("Preview (tap to zoom)", [h("div", { className: "stage" }, img),
+      openScreen("Preview", [h("p", { className: "info", text: "Tap the picture to zoom. Swipe or use the buttons to move between pictures." }),
+        h("div", { className: "stage screen-stage" }, img),
         h("div", { className: "actions" }, step("Previous", prev), step("Next", next),
-          h("button", { text: "Download", on: { click: () => download(id) } }),
+          h("button", { className: "primary", text: "Download", on: { click: () => download(id) } }),
           h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
       viewStep = (dir) => { const to = dir < 0 ? prev : next; if (to !== undefined) showPreview(to); };
     } catch (e) { if (seq === viewSeq) showError(e); }
@@ -705,9 +727,15 @@
           h("button", { text: "Next", on: { click: () => go(1) } }), mix);
         media.addEventListener("ended", () => { if (media.closest("#mini")) closeMini(); else go(1); });
       }
-      openSheet("Player", [media, note, ...(playlist ? [playlist] : []), h("div", { className: "actions" }, speed, loop,
-        h("button", { text: "Download", on: { click: () => download(id) } }),
-        h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
+      const controls = h("div", { className: "actions" }, speed, loop,
+        h("button", { className: "primary", text: "Download", on: { click: () => download(id) } }),
+        h("button", { text: "File info", on: { click: () => openFilePanel(id) } }));
+      if (tag === "video") {
+        media.classList.add("player");
+        openScreen("Video", [media, note, controls]);
+      } else {
+        openSheet("Player", [media, note, ...(playlist ? [playlist] : []), controls]);
+      }
     } catch (e) { if (seq === viewSeq) showError(e); }
   }
 
@@ -871,7 +899,7 @@
               } catch (e) { showError(e); }
             } } }),
             h("button", { className: "danger", text: "Delete", on: { click: () => deleteForever([f]) } })))
-        : [h("div", { className: "info", text: "Trash is empty." })];
+        : [emptyState("Trash is empty", "Files you delete stay here for 30 days, then they are removed for good.")];
       if (data.files.length > 1) rows.unshift(h("button", { text: "Restore all shown", on: { click: async () => {
         try {
           for (let i = 0; i < data.files.length; i += 50) await postJson("/api/restore", { ids: data.files.slice(i, i + 50).map((f) => f.id) });
@@ -880,7 +908,7 @@
         reload();
       } } }));
       if (data.files.length) rows.push(h("button", { className: "danger", text: "Empty Trash", on: { click: () => deleteForever(data.files) } }));
-      openSheet("Trash (kept for 30 days)", rows);
+      openScreen("Trash", [h("p", { className: "info", text: "Deleted files are kept here for 30 days." }), ...rows]);
     } catch (e) { showError(e); }
   }
 
@@ -932,7 +960,7 @@
         h("div", { className: "label", text: `📁 ${f.name} · ${f.count} file(s)` }),
         h("div", { className: "info", text: fmtSize(f.size) }),
         h("button", { text: "Open", on: { click: () => { closeSheet(); loadFolder(f.path); } } })));
-      openSheet(`Storage: ${data.path.split("/").join(" › ")}`, [
+      openScreen(`Storage: ${data.path.split("/").join(" › ")}`, [
         h("div", { className: "info", text: `${data.count} file(s), ${fmtSize(data.size) || "0 B"}` }),
         h("h3", { text: "By type" }), ...types,
         h("h3", { text: "By folder" }), ...folders,
@@ -968,7 +996,7 @@
       rows.push(h("div", { className: "actions" },
         h("button", { text: "Revoked and used", on: { click: () => openActivity("ended") } }),
         h("button", { text: "Expired", on: { click: () => openActivity("expired") } })));
-      openSheet("Share links", rows);
+      openScreen("Share links", rows);
     } catch (e) { showError(e); }
   }
 
@@ -1074,7 +1102,7 @@
 
   function openUploads() {
     renderQueue();
-    openSheet("Uploads", [queueBox]);
+    openScreen("Uploads", [queueBox]);
   }
 
   async function chooseUpload(files) {
@@ -1169,8 +1197,13 @@
   $("upload-btn").replaceChildren(icon("upload", 26));
   $("upload-btn").setAttribute("aria-label", "Upload");
   const button = (text, click) => h("button", { text, on: { click } });
+  // Empty and error states share one look, so a blank list always says what to do next.
+  function emptyState(title, text, action, error = false) {
+    return h("div", { className: "empty" + (error ? " error" : "") }, icon(error ? "more" : "document", 26),
+      h("b", { text: title }), h("small", { text }), ...(action ? [action] : []));
+  }
   const section = (title, items, cls) => [h("h3", { text: title }),
-    items.length ? h("div", { className: cls }, ...items) : h("div", { className: "info", text: "Nothing here yet." })];
+    items.length ? h("div", { className: cls }, ...items) : emptyState("Nothing here yet", "Files and folders you add will show up here.")];
   const openFolder = async (path) => { showTab("files"); await loadFolder(path); };
   const folderButtons = (paths) => paths.map((p) => folderTile(p.replace(/^Root\//, ""), "Folder", () => openFolder(p)));
   const cards = (files) => files.map(fileCard);
@@ -1215,7 +1248,7 @@
       try { localStorage.removeItem("downloads"); } catch (e) { /* nothing to clear */ }
       openDownloads();
     } } }));
-    openSheet("Download history", rows.length ? rows : [h("div", { className: "info", text: "Nothing downloaded on this device yet." })]);
+    openScreen("Download history", rows.length ? rows : [emptyState("No downloads yet", "Files you download on this device are listed here.")]);
   }
 
   // Pull down from the very top to refresh.
@@ -1225,11 +1258,11 @@
     if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
     document.addEventListener("touchstart", (e) => {
       const free = window.scrollY <= 0 && e.touches.length === 1 && !state.selecting
-        && !e.target.closest("#sheet, #picker, #tabs, #chips, video, audio, input, select");
+        && !e.target.closest("#sheet, #picker, #screen, #tabs, #chips, video, audio, input, select");
       start = free ? [e.touches[0].clientX, e.touches[0].clientY] : null;
     }, { passive: true });
     document.addEventListener("touchend", (e) => {
-      if (!start || !$("sheet").hidden || !$("picker").hidden) return;
+      if (!start || !$("sheet").hidden || !$("picker").hidden || !$("screen").hidden) return;
       const dx = e.changedTouches[0].clientX - start[0];
       const dy = e.changedTouches[0].clientY - start[1];
       start = null;
@@ -1289,7 +1322,7 @@
         backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
       }[kind]();
       const title = { opened: "Recently opened", ended: "Revoked share links", expired: "Expired share links", backups: "Latest backups" }[kind];
-      openSheet(title, rows.length ? rows : [info("Nothing here yet.")]);
+      openScreen(title, rows.length ? rows : [emptyState("Nothing here yet", "Activity shows up here as you use the drive.")]);
     } catch (e) { showError(e); }
   }
 
@@ -1345,7 +1378,8 @@
       view.replaceChildren(...out);
       if (tab !== "home") view.prepend(listTools(view));
     } catch (e) {
-      view.replaceChildren(h("div", { text: e.message }), button("Retry", () => showTab(tab)));
+      view.replaceChildren(emptyState("Could not load this", e.message || "Something went wrong.",
+        button("Try again", () => showTab(tab)), true));
     }
   }
 
@@ -1467,10 +1501,10 @@
       };
       boxes.forEach(([b]) => b.addEventListener("change", count));
       count();
-      openSheet("Duplicates (ticked go to Trash)", rows.length ? [total,
+      openScreen("Duplicate cleaner", rows.length ? [h("p", { className: "info", text: "Ticked copies go to Trash. Untick at least one copy of each file." }), total,
         h("div", { className: "actions" }, button("Keep oldest", keep(false)), button("Keep newest", keep(true))),
         ...rows, button("Move ticked to Trash", clean)]
-        : [h("div", { text: "No duplicates found." })]);
+        : [emptyState("No duplicates found", "Every file in your drive is unique.")]);
     } catch (e) { showError(e); }
   }
 
@@ -1510,28 +1544,32 @@
   // ---- wiring ----
   window.Telegram.WebApp.MainButton?.onClick(openPicker);
   const back = window.Telegram.WebApp.BackButton;
-  const overlays = () => ["picker", "sheet"].filter((id) => !$(id).hidden);
+  const overlays = () => ["picker", "sheet", "screen"].filter((id) => !$(id).hidden);
   const syncBack = () => {
     if (!back) return;
     if (overlays().length || state.selecting || (state.tab && state.tab !== "home")) back.show(); else back.hide();
   };
+  // Closes the topmost layer: a picker or sheet first, then a full-page screen.
+  function closeTop(open) {
+    if (open === "sheet") closeSheet();
+    else if (open === "screen") closeScreen();
+    else if (open) $(open).hidden = true;
+  }
   back?.onClick(() => {
     const open = overlays()[0];
-    if (open === "sheet") closeSheet();
-    else if (open) $(open).hidden = true;
+    if (open) closeTop(open);
     else if (state.selecting) { endSelecting(); refreshCards(); }
     else if (state.tab === "files" && state.path !== "Root") loadFolder(parentOf(state.path));
     else showTab("home");
   });
   const watcher = new MutationObserver(syncBack);
-  ["picker", "sheet", "view", "bar"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
+  ["picker", "sheet", "screen", "view", "bar"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
   document.addEventListener("keydown", (e) => {
     const open = overlays()[0];
     if (e.key === "Escape") {
-      if (open === "sheet") closeSheet();
-      else if (open) $(open).hidden = true;
+      if (open) closeTop(open);
       else if (state.selecting) { endSelecting(); refreshCards(); }
-    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && open === "sheet" && viewStep) {
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && open === "screen" && viewStep) {
       viewStep(e.key === "ArrowLeft" ? -1 : 1);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && state.selecting && !open
         && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
@@ -1539,6 +1577,7 @@
       $("all-btn").click();
     }
   });
+  $("screen-back").addEventListener("click", closeScreen);
   $("refresh-btn").addEventListener("click", reload);
   $("pin-btn").addEventListener("click", togglePin);
   $("share-folder-btn").addEventListener("click", () => {

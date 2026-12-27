@@ -14,7 +14,7 @@ await p.goto(`http://localhost:${srv.address().port}/`);await wait(300);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"up-")),names=["a.txt","b.txt","c.txt"].map(n=>{const f=path.join(dir,n);fs.writeFileSync(f,n);return f});
 await(await p.$("#upload-input")).uploadFile(...names);await wait(300);
 const press=(t,row)=>p.evaluate((t,row)=>{const scope=row?[...document.querySelectorAll(".upload-row")].find(e=>e.textContent.includes(row)):document.querySelector("#sheet");[...scope.querySelectorAll("button")].find(b=>b.textContent===t).click()},t,row);
-await press("Start upload");await press("Cancel","b.txt");await press("Close");await wait(1800);
+await press("Start upload");await press("Cancel","b.txt");await p.click("#screen-back");await wait(1800);
 assert.deepStrictEqual(sent,["a.txt","c.txt"]);
 await p.click("#queue-chip");await press("Keep both","c.txt");await wait(900);
 assert.deepStrictEqual(sent,["a.txt","c.txt","c.txt!"]);
