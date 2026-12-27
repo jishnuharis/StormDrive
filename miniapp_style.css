@@ -70,3 +70,6 @@ audio,progress{width:100%}
 
 .stage img{touch-action:pan-y}
 .stage img.zoom{touch-action:auto}
+#queue-chip{position:fixed;left:16px;bottom:calc(140px + env(safe-area-inset-bottom));z-index:3}
+.upload-row,.picker-box .field .label{min-width:0;overflow-wrap:anywhere}
+.upload-row .label{flex:1}

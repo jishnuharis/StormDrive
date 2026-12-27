@@ -752,41 +752,101 @@
   }
 
   // ---- upload and share ----
-  function sendFile(file, folder, force, row) {
-    const note = h("span", { text: "Waiting" });
-    const action = h("button", { text: "Cancel" });
-    row.replaceChildren(h("div", { text: file.name }), note, action);
+  // One queue for every upload. It lives as long as the Mini App stays open.
+  let queue = [];
+  let pumping = false;
+  const queueBox = h("div", {});
+  const queueChip = h("button", { id: "queue-chip", hidden: "", on: { click: () => openUploads() } });
+  queueChip.hidden = true;
+  document.body.appendChild(queueChip);
+
+  const waiting = () => queue.filter((u) => u.state === "waiting" || u.state === "active");
+  const retryable = (u) => (u.state === "failed" || u.state === "cancelled") && !u.tooBig;
+
+  function setItem(item, state, note) {
+    item.state = state;
+    item.note = note;
+    renderQueue();
+  }
+
+  function cancelUpload(item) {
+    if (item.state === "waiting") setItem(item, "cancelled", "Cancelled");
+    else if (item.state === "active" && !item.sent) item.xhr.abort();
+  }
+
+  function requeue(item, force) {
+    item.force = force;
+    item.sent = false;
+    setItem(item, "waiting", "Waiting");
+    pump();
+  }
+
+  function renderQueue() {
+    const rows = queue.map((u) => {
+      const btn = (text, fn) => h("button", { text, on: { click: fn } });
+      return h("div", { className: "field upload-row" },
+        h("div", { className: "label", text: `${u.file.name} · ${u.folder} · ${u.note}` }),
+        u.state === "waiting" || (u.state === "active" && !u.sent) ? btn("Cancel", () => cancelUpload(u)) : null,
+        u.state === "duplicate" ? btn("Keep both", () => requeue(u, true)) : null,
+        retryable(u) ? btn("Retry", () => requeue(u, u.force)) : null);
+    });
+    const all = [];
+    const add = (show, text, fn) => { if (show) all.push(h("button", { text, on: { click: fn } })); };
+    add(waiting().length, "Cancel all", () => [...waiting()].reverse().forEach(cancelUpload));
+    add(queue.some(retryable), "Retry failed", () => queue.filter(retryable).forEach((u) => requeue(u, u.force)));
+    add(queue.some((u) => u.state === "done"), "Clear completed", () => {
+      queue = queue.filter((u) => u.state !== "done");
+      renderQueue();
+    });
+    queueBox.replaceChildren(h("div", { className: "actions" }, ...all), ...rows);
+    const done = queue.filter((u) => u.state === "done").length;
+    queueChip.hidden = !queue.length;
+    queueChip.textContent = `Uploads ${done}/${queue.length}`;
+  }
+
+  function sendFile(item) {
     return new Promise((done) => {
       const xhr = new XMLHttpRequest();
-      const offer = (text, label, fn) => {
-        note.textContent = text;
-        action.hidden = !label;
-        action.textContent = label || "";
-        action.onclick = fn || null;
-        done();
-      };
-      const retry = (again) => () => sendFile(file, folder, again, row).then(reload);
-      if (file.size > 50e6) return offer("Over 50 MB. Send it in the chat.");
-      action.onclick = () => xhr.abort();
+      item.xhr = xhr;
+      const finish = (state, note) => { setItem(item, state, note); done(); };
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) note.textContent = `Uploading ${Math.round((100 * e.loaded) / e.total)}%`;
+        if (e.lengthComputable) setItem(item, "active", `Uploading ${Math.round((100 * e.loaded) / e.total)}%`);
       };
-      xhr.upload.onload = () => { note.textContent = "Saving to Telegram..."; action.hidden = true; };
+      xhr.upload.onload = () => { item.sent = true; setItem(item, "active", "Saving to Telegram..."); };
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
-        if (xhr.status === 200) offer("Done");
-        else if (xhr.status === 409) offer(data.error, "Keep both", retry(true));
-        else offer(data.error || "Upload failed.", "Retry", retry(force));
+        if (xhr.status === 200) finish("done", "Done");
+        else if (xhr.status === 409) finish("duplicate", data.error || "Already stored.");
+        else finish("failed", data.error || "Upload failed.");
       };
-      xhr.onerror = () => offer("Network error.", "Retry", retry(force));
-      xhr.onabort = () => offer("Cancelled", "Retry", retry(force));
-      xhr.open("POST", `/api/upload?folder=${encodeURIComponent(folder)}${force ? "&force=1" : ""}`);
+      xhr.onerror = () => finish("failed", "Network error.");
+      xhr.onabort = () => finish("cancelled", "Cancelled");
+      xhr.open("POST", `/api/upload?folder=${encodeURIComponent(item.folder)}${item.force ? "&force=1" : ""}`);
       xhr.setRequestHeader("X-Init-Data", initData);
       const form = new FormData();
-      form.append("file", file, file.name);
+      form.append("file", item.file, item.file.name);
+      setItem(item, "active", "Starting");
       xhr.send(form);
     });
+  }
+
+  async function pump() {
+    if (pumping) return;
+    pumping = true;
+    const tg = window.Telegram.WebApp;
+    tg.enableClosingConfirmation?.();
+    let item;
+    while ((item = queue.find((u) => u.state === "waiting"))) await sendFile(item);
+    pumping = false;
+    tg.disableClosingConfirmation?.();
+    setStatus("Upload finished. Open Uploads to check for failures.");
+    reload();
+  }
+
+  function openUploads() {
+    renderQueue();
+    openSheet("Uploads", [queueBox]);
   }
 
   async function chooseUpload(files) {
@@ -794,22 +854,28 @@
       const { folders } = await (await api("/api/folders")).json();
       const pick = h("select", {}, ...[...new Set(["Root", ...folders])].map((f) => h("option", { value: f, text: f })));
       pick.value = state.path;
-      openSheet(`Upload ${files.length} file(s) to`, [pick,
-        h("button", { text: "Start upload", on: { click: () => uploadFiles(files, pick.value) } })]);
+      let chosen = [...files];
+      const list = h("div", {});
+      const start = h("button", { text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value) } });
+      const draw = () => {
+        list.replaceChildren(...chosen.map((f) => h("div", { className: "field" },
+          h("div", { className: "label", text: `${f.name} · ${fmtSize(f.size) || "0 B"}` }),
+          h("button", { text: "Remove", on: { click: () => { chosen = chosen.filter((x) => x !== f); draw(); } } }))));
+        start.disabled = !chosen.length;
+      };
+      draw();
+      openSheet("Upload to", [pick, list, start]);
     } catch (e) { showError(e); }
   }
 
-  let uploading = 0;
-  async function uploadFiles(files, folder) {
-    const rows = files.map((f) => h("div", { className: "field" }, f.name + " · Waiting"));
-    const total = h("progress", { max: files.length, value: 0 });
-    openSheet("Upload to " + folder.split("/").join(" › "), [total, ...rows]);
-    const tg = window.Telegram.WebApp;
-    if (!uploading++) tg.enableClosingConfirmation?.();
-    for (let i = 0; i < files.length; i++) { await sendFile(files[i], folder, false, rows[i]); total.value = i + 1; }
-    if (!--uploading) tg.disableClosingConfirmation?.();
-    setStatus("Upload finished. Check the list for any failures.");
-    reload();
+  function uploadFiles(files, folder) {
+    files.forEach((file) => {
+      const tooBig = file.size > 50e6;
+      queue.push({ file, folder, force: false, tooBig,
+        state: tooBig ? "failed" : "waiting", note: tooBig ? "Over 50 MB. Send it in the chat." : "Waiting" });
+    });
+    openUploads();
+    pump();
   }
 
   function openShareSheet(target) {
