@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from datetime import datetime
 
@@ -39,6 +40,11 @@ def open_store() -> Store:
     Never deletes data: the unreadable file is copied first, and with no usable
     backup the bot stops instead of starting empty.
     """
+    # A folder that cannot be written is a deployment problem (for example a volume owned by
+    # another user), not a damaged database. Stop with a clear message instead of restoring.
+    if not os.access(DB_FILE.parent, os.W_OK | os.X_OK):
+        raise SystemExit(f"The data folder {DB_FILE.parent} is not writable by this user. "
+                         "Check the volume's permissions and mount path (it should be /data).")
     try:
         store = Store(DB_FILE)
         store.totals()
