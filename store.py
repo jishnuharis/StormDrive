@@ -656,7 +656,7 @@ class Store:
 
     def active_folder_shares(self) -> list[dict]:
         rows = self._query(
-            "SELECT path, expires_at, once FROM folder_shares WHERE expires_at > ? ORDER BY path",
+            "SELECT path, expires_at, once, token FROM folder_shares WHERE expires_at > ? ORDER BY path",
             (now_ist_iso(),),
         )
         return [dict(r) for r in rows]

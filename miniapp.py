@@ -732,9 +732,15 @@ def build_web_app(bot, store: Store, username: str,
         return web.json_response({"restored": restored})
 
     async def shares(_request):
+        def link(start):  # the owner can copy a link again; other screens never see the token
+            return f"https://t.me/{username}?start={start}"
+
         files = [{"id": r["message_id"], "name": r["filename"], "expires_at": r.get("share_expires_at"),
-                  "once": bool(r.get("share_once"))} for r in store.active_file_shares()]
-        return web.json_response({"files": files, "folders": store.active_folder_shares()})
+                  "once": bool(r.get("share_once")), "url": link("f_" + r["share_token"])}
+                 for r in store.active_file_shares()]
+        folders = [{"path": r["path"], "expires_at": r["expires_at"], "once": bool(r["once"]),
+                    "url": link("d_" + r["token"])} for r in store.active_folder_shares()]
+        return web.json_response({"files": files, "folders": folders})
 
     async def revoke_share(request):
         body = await _json(request)

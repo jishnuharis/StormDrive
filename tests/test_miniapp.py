@@ -724,3 +724,19 @@ def test_search_filters_and_folders(bot_env):
     assert note["total"] == 1 and fav["total"] == 1 and elsewhere["total"] == 0
     assert "Root/Work" in [f["path"] for f in folder["folders"]]
     assert big["total"] == 0 and empty["total"] == 0
+
+
+def test_shares_return_links_until_revoked(bot_env):
+    async def scenario(client):
+        made = await _json_post(client, "/api/share", {"id": 1, "hours": 24})
+        folder = await _json_post(client, "/api/share", {"path": "Root/Work", "hours": 1, "once": True})
+        live = await (await client.get("/api/shares", headers=SIGNED)).json()
+        await _json_post(client, "/api/shares/revoke", {"kind": "file", "id": 1})
+        after = await (await client.get("/api/shares", headers=SIGNED)).json()
+        unsigned = await client.get("/api/shares")
+        return made, folder, live, after, unsigned.status
+
+    made, folder, live, after, unsigned = _session(bot_env, scenario)
+    assert live["files"][0]["url"] == made[1]["url"]
+    assert live["folders"][0]["url"] == folder[1]["url"] and "token" not in live["folders"][0]
+    assert after["files"] == [] and unsigned in (401, 403)

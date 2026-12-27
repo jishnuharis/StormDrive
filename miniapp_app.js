@@ -773,17 +773,28 @@
   // ---- share links ----
   async function openShares() {
     try {
-      const res = await api("/api/shares");
-      const data = await res.json();
-      const rows = [];
-      data.files.forEach((f) => rows.push(h("div", { className: "listrow" },
-        h("div", { className: "label", text: `File: ${f.name}` }),
-        h("button", { text: "Revoke", on: { click: () => revokeShare({ kind: "file", id: f.id }) } }))));
-      data.folders.forEach((f) => rows.push(h("div", { className: "listrow" },
-        h("div", { className: "label", text: `Folder: ${f.path.split("/").join(" › ")}` }),
-        h("button", { text: "Revoke", on: { click: () => revokeShare({ kind: "folder", path: f.path }) } }))));
-      if (!rows.length) rows.push(h("div", { className: "info", text: "No active links." }));
-      openSheet("Share links", rows);
+      const data = await (await api("/api/shares")).json();
+      const row = (title, item, payload) => {
+        const link = h("div", { className: "info" });
+        const btn = (text, fn) => h("button", { text, on: { click: fn } });
+        const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(item.url))
+          .then(() => { link.textContent = "Link copied."; }, () => { link.textContent = item.url; });
+        const expires = item.expires_at ? "expires " + String(item.expires_at).slice(0, 16).replace("T", " ") : "no expiry";
+        return h("div", { className: "share-row" },
+          h("div", { className: "label", text: title }),
+          h("div", { className: "info", text: `${item.once ? "One-time link, " : ""}${expires}` }),
+          h("div", { className: "actions" }, btn("Copy link", copy),
+            btn("Send", () => window.Telegram.WebApp.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(item.url))),
+            btn("Revoke", async () => {
+              if (await confirmBox(`Revoke the link for ${title}? It will stop working.`.slice(0, 250))) revokeShare(payload);
+            })),
+          link);
+      };
+      const rows = [
+        ...data.files.map((f) => row(f.name, f, { kind: "file", id: f.id })),
+        ...data.folders.map((f) => row("Folder " + f.path.split("/").join(" › "), f, { kind: "folder", path: f.path })),
+      ];
+      openSheet("Share links", rows.length ? rows : [h("div", { className: "info", text: "No active links." })]);
     } catch (e) { showError(e); }
   }
 
@@ -1135,7 +1146,23 @@
           openDuplicates();
         } catch (e) { showError(e); }
       };
-      openSheet("Duplicates (ticked go to Trash)", rows.length ? [...rows, button("Move ticked to Trash", clean)]
+      const total = h("div", { className: "info" });
+      const count = () => {
+        const chosen = boxes.filter(([b]) => b.checked);
+        total.textContent = `${groups.length} group(s). ${chosen.length} ticked, ${fmtSize(chosen.reduce((n, [, f]) => n + (f.size || 0), 0)) || "0 B"} of known size.`;
+      };
+      const keep = (newest) => () => {
+        groups.forEach((g) => {
+          const kept = [...g].sort((a, b) => String(a.stored_at).localeCompare(String(b.stored_at)))[newest ? g.length - 1 : 0];
+          boxes.filter(([, f]) => g.includes(f)).forEach(([b, f]) => { b.checked = f !== kept; });
+        });
+        count();
+      };
+      boxes.forEach(([b]) => b.addEventListener("change", count));
+      count();
+      openSheet("Duplicates (ticked go to Trash)", rows.length ? [total,
+        h("div", { className: "actions" }, button("Keep oldest", keep(false)), button("Keep newest", keep(true))),
+        ...rows, button("Move ticked to Trash", clean)]
         : [h("div", { text: "No duplicates found." })]);
     } catch (e) { showError(e); }
   }
