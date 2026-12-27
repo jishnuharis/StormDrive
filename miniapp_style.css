@@ -101,9 +101,12 @@ label.field,label.info{display:flex;flex-wrap:nowrap;gap:12px;align-items:center
 .picker-box:focus{outline:none}
 button:disabled{opacity:.45;cursor:default}
 
-:root[data-accent=blue]{--accent:#2563eb;--ink:#fff}
-:root[data-accent=orange]{--accent:#c2410c;--ink:#fff}
-:root[data-accent=pink]{--accent:#be185d;--ink:#fff}
+/* Accent colour is set inline by applyAccent() from the picker, so no per-colour rules are needed. */
+.swatches{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.swatch,.swatch-custom{width:30px;height:30px;min-height:30px;padding:0;border-radius:50%;border:2px solid var(--card)}
+.swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--fg)}
+.swatch-custom{background:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.swatch-custom::-webkit-color-swatch-wrapper{padding:0}.swatch-custom::-webkit-color-swatch{border:0;border-radius:50%}
 
 /* wide screens: navigation on the left, centred panels */
 @media(min-width:900px){

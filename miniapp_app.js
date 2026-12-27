@@ -1135,10 +1135,35 @@
     } catch (e) { /* storage unavailable */ }
     return null;
   };
+  // Accent colour: a preset or any custom colour, stored as a hex value.
+  const DEFAULT_ACCENT = "#22d3ee";
+  const ACCENT_PRESETS = [
+    ["Cyan", "#22d3ee"], ["Lime", "#a3e635"], ["Blue", "#3b82f6"], ["Violet", "#8b5cf6"],
+    ["Orange", "#f97316"], ["Pink", "#ec4899"], ["Green", "#22c55e"],
+  ];
+  const OLD_ACCENTS = { default: DEFAULT_ACCENT, blue: "#3b82f6", orange: "#f97316", pink: "#ec4899" };
+  function accentValue(stored) {
+    if (/^#[0-9a-f]{6}$/i.test(stored || "")) return stored.toLowerCase();
+    return OLD_ACCENTS[stored] || DEFAULT_ACCENT;  // values saved by the earlier four-option setting
+  }
+  function applyAccent(stored) {
+    const hex = accentValue(stored);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const style = document.documentElement.style;
+    style.setProperty("--accent", hex);
+    style.setProperty("--ink", brightness > 0.6 ? "#0b0d10" : "#ffffff");  // text that sits on the accent
+  }
+  function setAccent(hex) {
+    pref("accent", accentValue(hex));
+    applyAccent(hex);
+    showTab("more");
+  }
   function applyPrefs() {
     document.documentElement.dataset.theme = pref("theme") || "system";
     document.documentElement.dataset.view = pref("view") || "list";
-    ["text", "contrast", "motion", "accent"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
+    ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
+    applyAccent(pref("accent"));
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab)));
   $("upload-btn").replaceChildren(icon("upload", 26));
@@ -1368,6 +1393,14 @@
         h("span", { text: label }), h("span", { className: "switch" }));
     };
     const current = pref("theme") || "system";
+    const accent = accentValue(pref("accent"));
+    const accentRow = h("div", { className: "setting" }, h("span", { text: "Accent colour" }), h("div", { className: "swatches" },
+      ...ACCENT_PRESETS.map(([name, hex]) => h("button", {
+        className: "swatch", title: name, "aria-label": name + " accent", "aria-pressed": String(hex === accent),
+        style: `background:${hex}`, on: { click: () => setAccent(hex) },
+      })),
+      h("input", { type: "color", className: "swatch-custom", value: accent, title: "Custom colour",
+        "aria-label": "Custom accent colour", on: { change: (e) => setAccent(e.target.value) } })));
     const themes = h("div", { className: "setting" }, h("span", { text: "Theme" }), h("div", { className: "segment" },
       ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
         h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), on: { click: () => set("theme", v) } }))));
@@ -1381,13 +1414,9 @@
         flip("Large text", "text", "large", "default", "default"),
         flip("High contrast", "contrast", "high", "default", "default"),
         flip("Reduce motion", "motion", "reduced", "default", "default"),
-        button("Accent: " + (pref("accent") || "default"), () => {
-          const all = ["default", "blue", "orange", "pink"];
-          pref("accent", all[(all.indexOf(pref("accent") || "default") + 1) % all.length]);
-          applyPrefs(); showTab("more");
-        }),
+        accentRow,
         button("Reset preferences", () => {
-          pref("accent", "default"); pref("searches", "[]"); drawHistory();
+          pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
           [["theme", "system"], ["view", "list"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); showTab("more");

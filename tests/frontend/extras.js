@@ -14,8 +14,10 @@ await p.goto(`http://localhost:${srv.address().port}/`);
 const press=async t=>{await wait(300);await p.evaluate(t=>{const x=[...document.querySelectorAll("button")].find(b=>b.textContent===t);if(!x)throw new Error("no button "+t+": "+document.querySelector("#sheet-box").textContent);x.click()},t);await wait(300)};
 await p.click("[data-tab=files]");await wait(400);await p.click('#files .file[data-id="1"]');await press("Play");await press("Next");
 assert.deepStrictEqual([...new Set(asked)],[1,2]);
-await p.evaluate(()=>[...document.querySelectorAll("#sheet button")].find(b=>b.textContent==="Close").click());await wait(200);await p.click("[data-tab=more]");await press("Accent: default");
-assert.strictEqual(await p.$eval("html",e=>e.dataset.accent),"blue");
+await p.evaluate(()=>[...document.querySelectorAll("#sheet button")].find(b=>b.textContent==="Close").click());await wait(200);await p.click("[data-tab=more]");await wait(300);
+await p.evaluate(()=>document.querySelector('button[aria-label="Violet accent"]').click());await wait(300);
+assert.strictEqual((await p.$eval("html",e=>e.style.getPropertyValue("--accent"))).trim().toLowerCase(),"#8b5cf6","violet accent applied");
+assert.strictEqual(await p.$eval('button[aria-label="Violet accent"]',e=>e.getAttribute("aria-pressed")),"true","violet swatch pressed");
 const nav=await(await p.$("#tabs")).boundingBox();assert(nav.width<120&&nav.height>600,"side nav");
 await p.screenshot({path:"/tmp/wide.png"});assert.deepStrictEqual(errs,[]);console.log("extras ok")}
 catch(e){console.error(e.message);process.exitCode=1}finally{await b.close();srv.close()}});
