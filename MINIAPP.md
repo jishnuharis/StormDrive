@@ -10,6 +10,10 @@ and `miniapp_style.css` are the page. PDF.js and the fonts are served from this 
 Sheets slide up over the drive. Full screens (storage, timeline, trash, preview and so on) cover it,
 and Back goes up one level before closing. Cards inside full screens open files but cannot be multi-selected.
 
+## Visitors
+The page asks `GET /api/me` first. A 401 shows only the About screen. The About text and contact
+details are the `ABOUT` and `CREATOR` constants in `miniapp_app.js`; forks should change them.
+
 ## Database
 The Mini App adds three tables, created automatically: `opened`, `ended_shares`, `upload_log`.
 Unfinished uploads are kept in an `upload-sessions` folder next to the database for 24 hours.

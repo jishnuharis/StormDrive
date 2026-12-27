@@ -66,6 +66,7 @@
   function icon(name, size = 22) {
     const box = svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor",
       "stroke-width": name === "more" ? 3 : 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    box.style.width = box.style.height = `${size / 16}rem`;
     box.append(svg("path", { d: ICONS[name] || ICONS[{ image: "photo", voice: "audio" }[name]] || ICONS.document }));
     return h("span", { className: "ico" }, box);
   }
@@ -286,6 +287,7 @@
   }
 
   function goBack() {
+    if (guest) return;
     if (!screenUp) return closeScreen();
     const up = screenUp;
     screenUp = null;
@@ -1781,11 +1783,83 @@
 
   // A menu row with its icon; the chevron comes from the .menu styles.
   const menuRow = (glyph, text, click) => h("button", { on: { click } }, icon(glyph, 20), h("span", { text }));
+  let photoUrl = null;  // the owner's Telegram photo, fetched once
+  function profileCard(who, username) {
+    const avatar = h("button", { className: "avatar", "aria-label": "View profile photo", text: who.charAt(0).toUpperCase() });
+    const showPhoto = () => {
+      if (!photoUrl) return;
+      avatar.replaceChildren(h("img", { src: photoUrl, alt: "" }));
+      avatar.onclick = () => openScreen("Profile photo", [h("div", { className: "stage screen-stage" },
+        h("img", { className: "preview", src: photoUrl, alt: `Profile photo of ${who}` }))]);
+    };
+    if (photoUrl) showPhoto();
+    else api("/api/me/photo").then((r) => r.blob()).then((b) => { photoUrl = URL.createObjectURL(b); showPhoto(); })
+      .catch(() => { /* no photo: the initial stays */ });
+    const stats = h("div", { className: "stats" });
+    api("/api/home").then((r) => r.json()).then((d) => {
+      stats.replaceChildren(...[[d.count || 0, "Files"], [d.folder_count || 0, "Folders"], [fmtSize(d.size) || "0 B", "Stored"]]
+        .map(([value, label]) => h("div", {}, h("b", { text: String(value) }), h("small", { text: label }))));
+    }).catch(() => { /* the counts are optional */ });
+    return h("div", { className: "profile" }, avatar, h("b", { text: who }),
+      h("small", { text: username ? "@" + username : "Your personal cloud drive" }), stats);
+  }
+
+  // ---- About: the only page a visitor sees ----
+  const CREATOR = { name: "Haris", telegram: "super_storm5", email: "sjishnuharis@gmail.com", github: "jishnuharis" };
+  const ABOUT = {
+    features: ["Folders, search, tags, notes and favourites", "Previews, audio and video playback, and a PDF viewer",
+      "Share links that expire or work once", "Trash that keeps files for 30 days", "Daily database backups and storage analytics"],
+    faq: [
+      ["Where are my files kept?", "In a private Telegram group that only the owner controls. The bot keeps names, folders and tags in its own database."],
+      ["Who can open the drive?", "Only the owner. Everyone else sees this page."],
+      ["How large can a file be?", "Uploads here are limited to 50 MB. Send larger files to the bot in the chat."],
+      ["Can I recover a deleted file?", "Yes. It stays in Trash for 30 days, unless you delete it for good."],
+      ["Why am I asked to reopen it?", "Sign-in lasts one hour. Open the drive from the bot again."],
+      ["Can I run my own?", "Yes. StormDrive is open source under the MIT license."],
+    ],
+    news: ["Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
+      "Storage analytics and Timeline open in their own screens", "Smaller header and tab bar, and a new Settings tab"],
+    coming: ["Downloads that work reliably outside Telegram", "Bulk selection inside Timeline", "Viewing Trash beyond 500 files"],
+  };
+  function aboutBody() {
+    const list = (items) => h("ul", { className: "about-card" }, ...items.map((t) => h("li", { text: t })));
+    const tgApp = window.Telegram.WebApp;
+    const copyEmail = async (e) => {
+      const label = e.currentTarget.querySelector("span:not(.ico)");
+      try { await navigator.clipboard.writeText(CREATOR.email); label.textContent = "Email copied"; }
+      catch (err) { label.textContent = CREATOR.email; }
+    };
+    return [
+      h("div", { className: "about-hero" }, icon("cloud", 40), h("b", { text: "StormDrive" }),
+        h("p", { text: "A private cloud drive that stores your files in your own Telegram archive." })),
+      h("h3", { text: "What it does" }), list(ABOUT.features),
+      h("h3", { text: "Questions" }),
+      h("div", { className: "menu faq" }, ...ABOUT.faq.map(([q, a]) => h("details", {}, h("summary", { text: q }), h("p", { text: a })))),
+      h("h3", { text: "What’s new" }), list(ABOUT.news),
+      h("h3", { text: "What’s coming" }), list(ABOUT.coming),
+      h("h3", { text: "About the creator" }),
+      h("div", { className: "about-card creator" }, h("b", { text: CREATOR.name }),
+        h("small", { text: `@${CREATOR.telegram}` }), h("small", { text: CREATOR.email })),
+      h("div", { className: "menu" },
+        menuRow("share", "Message on Telegram", () => tgApp.openTelegramLink(`https://t.me/${CREATOR.telegram}`)),
+        menuRow("copy", "Copy email address", copyEmail),
+        menuRow("link", "Source code on GitHub", () => tgApp.openLink(`https://github.com/${CREATOR.github}/stormdrive`))),
+    ];
+  }
+  const openAbout = () => openScreen("About StormDrive", aboutBody());
+
+  let guest = false;
+  function showGuest() {
+    guest = true;
+    document.body.classList.add("guest");
+    openAbout();
+    $("screen-body").append(h("div", { className: "info", text: "Is this your drive? Close it and reopen it from your bot." }));
+  }
+
   function moreView() {
     const user = window.Telegram.WebApp.initDataUnsafe.user || {};
     const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "StormDrive";
-    const profile = h("div", { className: "profile" }, h("span", { className: "avatar", text: who.charAt(0).toUpperCase() }),
-      h("div", {}, h("b", { text: who }), h("small", { text: user.username ? "@" + user.username : "Your personal cloud drive" })));
+    const profile = profileCard(who, user.username);
     const set = (key, value) => { pref(key, value); applyPrefs(); showTab("more"); };
     const toggle = (key, a, b) => () => set(key, pref(key) === a ? b : a);
     const flip = (label, key, on, off, fallback) => {
@@ -1843,7 +1917,7 @@
         })], "menu"),
       ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),
         clearStored("Clear download history", "downloads", "Download history cleared.")], "menu"),
-      h("div", { className: "menu" }, menuRow("info", "About StormDrive", () => setStatus("StormDrive keeps your files in your Telegram archive group."))),
+      h("div", { className: "menu" }, menuRow("info", "About StormDrive", openAbout)),
       h("div", { className: "info", text: "Back up and restore in the bot chat." }),
     ];
   }
@@ -1930,7 +2004,7 @@
   document.addEventListener("drop", (e) => {
     e.preventDefault();
     const dropped = [...(e.dataTransfer?.files || [])];
-    if (dropped.length) chooseUpload(dropped);
+    if (dropped.length && !guest) chooseUpload(dropped);
   });
 
   // ---- wiring ----
@@ -1939,6 +2013,7 @@
   const overlays = () => ["picker", "sheet", "screen"].filter((id) => !$(id).hidden);
   const syncBack = () => {
     if (!back) return;
+    if (guest) return back.hide();
     if (overlays().length || state.selecting || (state.tab && state.tab !== "home")) back.show(); else back.hide();
   };
   // Closes the topmost layer: a picker or sheet first, then a full-page screen.
@@ -2082,6 +2157,12 @@
   applyPrefs();
   applySort();
   updateBar();
-  if (!initData) setStatus("Open this from your bot in Telegram.");
-  else { loadFolder("Root"); showTab(pref("start") === "files" ? "files" : "home"); }
+  async function boot() {
+    try { await api("/api/me"); }
+    catch (e) { if (e.message === SESSION_MSG) return showGuest(); /* offline: the views offer a retry */ }
+    loadFolder("Root");
+    showTab(pref("start") === "files" ? "files" : "home");
+  }
+  if (!initData) showGuest();
+  else boot();
 })();

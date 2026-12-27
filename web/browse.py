@@ -9,7 +9,7 @@ from aiohttp import web
 from dbthread import db as _db
 from archive import backup_ages, backup_health
 from cards import _cell_bytes
-from config import IST
+from config import IST, OWNER_ID
 from paths import normalize_path
 from timeline import bounds_for
 from store import now_ist_iso
@@ -22,6 +22,7 @@ from web.common import (
     _bad,
     _matches_filter,
     _smallest_first,
+    log,
     _by_type,
     _last_changed,
     _page_args,
@@ -192,6 +193,22 @@ def register(app: web.Application, ctx: Context) -> None:
         sizes = [{"path": p, "size": await _db(store.tree_size, p)} for p in await _db(store.all_folder_paths) if p != "Root"]
         return web.json_response({"folders": sorted(sizes, key=lambda f: -f["size"])[:10]})
 
+    async def me(_request):  # the guard has already checked that this is the owner
+        return web.json_response({"owner": True})
+
+    async def me_photo(_request):
+        try:
+            photos = await bot.get_user_profile_photos(OWNER_ID, limit=1)
+            if not photos.photos:
+                return web.Response(status=404)
+            picture = await photos.photos[0][-1].get_file()  # the last size is the largest
+            data = bytes(await picture.download_as_bytearray())
+        except Exception:
+            log.warning("Could not load the profile photo", exc_info=True)
+            return web.Response(status=404)
+        return web.Response(body=data, content_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=3600"})
+
     async def size_history_api(request):
         try:
             days = int(request.query.get("days", "30"))
@@ -206,6 +223,8 @@ def register(app: web.Application, ctx: Context) -> None:
             "opened": listing(await _db(store.recently_opened)), "ended": await _db(store.ended_shares), "expired": await _db(store.expired_shares),
             "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
 
+    app.router.add_get("/api/me", me)
+    app.router.add_get("/api/me/photo", me_photo)
     app.router.add_get("/api/folder", folder)
     app.router.add_get("/api/folders", folders)
     app.router.add_get("/api/search", search)

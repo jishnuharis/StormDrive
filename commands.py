@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 import uploadq
@@ -11,13 +12,21 @@ from screens import home, show_results
 from session import _remember, owner_only, st_for, user_state
 from sharing import _open_folder_share, _open_share
 from store import Store
-from telegram import InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.ext import ContextTypes
 from uploads import dup_queue, upload_queue
 
 
 FOLDER_SHARE_COOLDOWN = 30  # seconds, per user
 _last_folder_share: dict[int, float] = {}
+
+
+def _about_button(update: Update) -> InlineKeyboardMarkup | None:
+    """Visitors may open the Mini App, which shows them only the About page."""
+    url = os.environ.get("PUBLIC_URL", "").strip()
+    if not url or update.effective_chat.type != "private":
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton("ℹ️ About StormDrive", web_app=WebAppInfo(url=url))]])
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -37,7 +46,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await _open_share(update, context, args[0][2:])
         return
     if not owner_only(update):
-        await update.message.reply_text("⛔ Unauthorized.")
+        await update.message.reply_text("⛔ Unauthorized.", reply_markup=_about_button(update))
         return
     user_state.pop(update.effective_user.id, None)
     await home(context, None, update.effective_chat.id)

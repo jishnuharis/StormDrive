@@ -996,3 +996,17 @@ def test_timeline_files_honour_every_sort_order(bot_env):
     assert sizes == sorted(sizes, reverse=True)
     stamps = [f["stored_at"] for f in lists["oldest"]]
     assert stamps == sorted(stamps)
+
+
+def test_only_the_owner_passes_the_me_check(bot_env):
+    async def scenario(client):
+        return (await client.get("/api/me", headers=SIGNED)).status, (await client.get("/api/me")).status
+
+    assert _session(bot_env, scenario) == (200, 401)
+
+
+def test_profile_photo_is_404_when_it_cannot_be_read(bot_env):
+    async def scenario(client):
+        return (await client.get("/api/me/photo", headers=SIGNED)).status
+
+    assert _session(bot_env, scenario) == 404

@@ -2,11 +2,13 @@
 
 A private Telegram bot that turns a private group into a file archive. You send files to the bot, organise them into folders, and retrieve them later from an inline menu. The files themselves live in the archive group. The bot keeps the metadata in a SQLite database.
 
-Only the owner can use the bot. Anyone else who joins the archive group is removed automatically.
+Only the owner can use the drive; a visitor to the Mini App sees just the About page. Anyone else who joins the archive group is removed automatically.
 
 ![StormDrive Mini App: home, files, file details and storage analytics](screenshots/miniapp.png)
 
 ![StormDrive Mini App: settings, timeline and shared links](screenshots/miniapp-settings.png)
+
+![StormDrive Mini App: About page, FAQ and large text](screenshots/miniapp-about.png)
 
 *Screenshots use sample data.*
 
@@ -137,7 +139,7 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 
 ## Security
 
-- Every command and button checks `OWNER_ID`. Anyone else gets "Unauthorized".
+- Every command and button checks `OWNER_ID`. Anyone else gets "Unauthorized", plus a button to the About page. All `/api` routes refuse them.
 - Share links are the one exception. Anyone with a valid link can receive that file, or every file in the shared folder. Links expire, can be revoked, and use a 16-byte random token.
 - The archive group guard removes anyone other than the owner who joins, and sends an alert to the owner's DM.
 
@@ -182,7 +184,9 @@ Set `PORT` and `PUBLIC_URL`, then open **Drive** from the menu button in your ch
 - **Files.** Preview photos, play audio and video, read PDFs, rename, tag, add notes, move, copy, share and trash.
 - **Storage analytics.** Tap a folder to drill into it; Back goes up one level. **Show in Files** opens that folder.
 - **Timeline.** Pick today, this week or a month. The files open in the same screen.
-- **Settings.** Theme, accent colour, small, medium or large text, grid or list, high contrast, reduced motion, start screen, default sort, thumbnails, haptics, confirm before Trash, play next track, and clearing search and download history. Preferences are stored on the device.
+- **Profile.** Settings shows your Telegram photo (tap to enlarge), name and drive totals.
+- **About.** Features, FAQ, news, plans and creator contact. Visitors see only this page; with `PUBLIC_URL` set, `/start` offers them a button to it.
+- **Settings.** Theme, accent colour, small, medium or large text, grid or list, high contrast, reduced motion, start screen, default sort, thumbnails, haptics, confirm before Trash, play next track, and clearing search and download history. Text size scales icons and spacing too. Preferences are stored on the device.
 
 ## License
 

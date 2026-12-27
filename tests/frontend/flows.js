@@ -226,6 +226,21 @@ await go("timeline: stays in its own screen",async()=>{
   await closeAll();
 });
 
+await go("about: opens from Settings",async()=>{
+  await closeAll();await clickText("[data-tab]","Settings");await wait(400);
+  await clickText(".menu button","About StormDrive");await wait(400);
+  check("about shows the creator",await ev(()=>document.querySelector("#screen").textContent.includes("super_storm5")));
+  await closeAll();
+});
+await go("about: a visitor sees nothing else",async()=>{
+  const g=await b.newPage();await g.setRequestInterception(true);
+  g.on("request",r=>r.url().includes("telegram.org")?r.respond({contentType:"text/javascript",body:'window.Telegram={WebApp:{initData:"",initDataUnsafe:{},ready(){},expand(){}}}'}):r.continue());
+  await g.goto("http://localhost:8772/");await wait(900);
+  check("visitor gets About",await g.evaluate(()=>document.querySelector("#screen-title").textContent==="About StormDrive"));
+  check("visitor has no tabs or back button",await g.evaluate(()=>["#tabs","#screen-back"].every(s=>getComputedStyle(document.querySelector(s)).display==="none")));
+  await g.close();
+});
+
 // ---- more screen: every menu item
 const menuItems=["Trash","Shared links","Duplicate cleaner","All folders","Timeline","Storage analytics","Largest folders","Recently opened","Download history","Backup status"];
 await go("more: menu items open their panels",async()=>{
