@@ -163,6 +163,7 @@
     });
   }
 
+  let opener = null;
   function openSheet(title, children) {
     stopMedia();
     const box = $("sheet-box");
@@ -171,12 +172,19 @@
     children.forEach((c) => box.appendChild(c));
     box.appendChild(h("div", { className: "actions" },
       h("button", { text: "Close", on: { click: closeSheet } })));
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", title);
+    box.tabIndex = -1;
+    if ($("sheet").hidden) opener = document.activeElement;
     $("sheet").hidden = false;
+    box.focus({ preventScroll: true });
   }
 
   function closeSheet() {
     stopMedia();
     $("sheet").hidden = true;
+    opener?.focus?.({ preventScroll: true });
   }
 
   // ---- drive view ----
@@ -964,6 +972,7 @@
   function applyPrefs() {
     document.documentElement.dataset.theme = pref("theme") || "system";
     document.documentElement.dataset.view = pref("view") || "list";
+    ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab)));
   $("upload-btn").replaceChildren(icon("upload", 26));
@@ -1113,7 +1122,15 @@
         button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "actions"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "list"), toggle("view", "grid", "list")),
-        button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on"))], "actions"),
+        button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on")),
+        button("Text size: " + (pref("text") === "large" ? "large" : "normal"), toggle("text", "large", "default")),
+        button("Contrast: " + (pref("contrast") === "high" ? "high" : "normal"), toggle("contrast", "high", "default")),
+        button("Motion: " + (pref("motion") === "reduced" ? "reduced" : "system"), toggle("motion", "reduced", "default")),
+        button("Reset preferences", () => {
+          [["theme", "system"], ["view", "list"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
+            .forEach(([k, v]) => pref(k, v));
+          applyPrefs(); showTab("more");
+        })], "actions"),
       h("h3", { text: "Backups and about" }),
       h("div", { className: "info", text: "Backups and restore are managed from the bot chat. StormDrive keeps your files in your Telegram archive group." }),
     ];
