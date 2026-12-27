@@ -257,7 +257,8 @@ button.primary{background:var(--accent);color:var(--ink);border-color:transparen
 .avatar{flex:none;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--ink);font-weight:700;font-size:1.25rem}
 .menu>button{display:flex;align-items:center;gap:12px}
 .menu>button .ico{color:var(--accent);flex:none}
-.menu>button span:not(.ico){flex:1;min-width:0;text-align:left}
+.menu>button span:not(.ico):not(.switch){flex:1;min-width:0;text-align:left}
+.menu>button .switch{flex:none}
 .menu>button:not(.setting):not(.danger)::after{float:none;margin-left:auto}
 .radios .radio-row{display:flex;gap:12px;align-items:center;min-height:48px;padding:0 14px;font-weight:500}
 .radios .radio-row+.radio-row{border-top:1px solid var(--line)}

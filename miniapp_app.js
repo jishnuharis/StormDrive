@@ -138,7 +138,7 @@
 
   // Loading and empty states stay in the page; messages go to a toast at the bottom.
   function setStatus(text) {
-    const inline = !text || /^(Loading|Nothing)/.test(text);
+    const inline = !text || /^(Loading|Nothing|Searching)/.test(text);
     if (!inline) toast(text);
     const box = $("status");
     box.textContent = inline ? text : "";
@@ -276,7 +276,13 @@
   }
 
   // ---- drive view ----
+  // Pin and share only mean something inside a folder, so they are off everywhere else.
+  function syncToolbar() {
+    const inFolder = state.mode === "folder" && state.path !== "Root";
+    document.querySelectorAll(".toolbar [data-needs-folder]").forEach((b) => { b.disabled = !inFolder; });
+  }
   function renderCrumb() {
+    syncToolbar();
     const box = $("crumb");
     box.innerHTML = "";
     if (state.mode === "search") {
@@ -1475,7 +1481,7 @@
       const data = await (await api("/api/activity")).json();
       const info = (text) => h("div", { className: "info", text });
       const rows = {
-        opened: () => data.opened.map((f) => button(f.name, () => openFilePanel(f.id))),
+        opened: () => (data.opened.length ? [h("div", { className: "grid" }, ...cards(data.opened))] : []),
         ended: () => data.ended.map((s) => info(`${s.label} · revoked, used or replaced ${s.at.slice(0, 10)}`)),
         expired: () => data.expired.map((s) => info(`${s.label} · expired ${s.at.slice(0, 10)}`)),
         backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
@@ -1590,7 +1596,10 @@
   async function openFolders() {
     try {
       const { folders } = await (await api("/api/folders")).json();
-      openSheet("All folders", folderButtons(folders).map((b) => { b.addEventListener("click", closeSheet); return b; }));
+      openSheet("All folders", [h("div", { className: "folders" }, ...folderButtons(folders).map((b) => {
+        b.addEventListener("click", closeSheet);
+        return b;
+      }))]);
     } catch (e) { showError(e); }
   }
 
@@ -1812,10 +1821,15 @@
   // Icon row under the path, as on the design board; each icon runs the same action as its menu item.
   const toolbar = h("div", { className: "toolbar" },
     h("button", { "aria-label": "Refresh", on: { click: () => $("refresh-btn").click() } }, icon("refresh", 20)),
-    h("button", { "aria-label": "Pin folder", on: { click: () => $("pin-btn").click() } }, icon("pin", 20)),
-    h("button", { "aria-label": "Share folder", on: { click: () => $("share-folder-btn").click() } }, icon("share", 20)),
-    h("button", { "aria-label": "More folder options", on: { click: () => $("tools-btn").click() } }, icon("dots", 20)));
+    h("button", { "aria-label": "Pin folder", "data-needs-folder": "", on: { click: () => $("pin-btn").click() } }, icon("pin", 20)),
+    h("button", { "aria-label": "Share folder", "data-needs-folder": "", on: { click: () => $("share-folder-btn").click() } }, icon("share", 20)),
+    h("button", { "aria-label": "More folder options", on: { click: (e) => {
+      // Stop the click here: the page closes the options sheet on any click outside it, and this one would close it at once.
+      e.stopPropagation();
+      $("tools-btn").click();
+    } } }, icon("dots", 20)));
   document.querySelector("header").append(toolbar);
+  syncToolbar();
   $("tools-btn").addEventListener("click", () => setToolsOpen($("folder-tools").hidden));
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
