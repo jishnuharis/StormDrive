@@ -29,7 +29,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 
 import mimetypes
 from collections import deque
@@ -39,6 +39,7 @@ from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from telegram.error import RetryAfter, TelegramError
 
 import mtproto
+from archive import backup_ages, backup_health
 from cards import _cell_bytes, make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR, IST, OWNER_ID
 from media import classify_by_extension, effective_type
@@ -392,6 +393,8 @@ def build_web_app(bot, store: Store, username: str,
         return rec if rec is not None and not rec.get("deleted_at") else None
 
     async def file_details(request):
+        if (seen := _live_file(int(request.match_info["id"]))):
+            store.record_open(seen["message_id"])
         rec = _live_file(int(request.match_info["id"]))
         if rec is None:
             return _bad("That file no longer exists.", 404)
@@ -537,17 +540,18 @@ def build_web_app(bot, store: Store, username: str,
         body = await _json(request)
         mid = body.get("id") if body else None
         rec = _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
-        if rec is None or not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")):
+        if rec is None or (not body.get("download") and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
             return _bad("That video no longer exists.", 404)
         token = make_stream_token(mid, bot_token)
-        return web.json_response({"url": f"/stream/{mid}?t={token}"})
+        return web.json_response({"url": f"/stream/{mid}?t={token}" + ("&dl=1" if body.get("download") else "")})
 
     async def stream(request):
         mid = int(request.match_info["id"])
         if not check_stream_token(mid, request.query.get("t", ""), bot_token):
             return _bad("This play link has expired. Tap Play again.", 403)
         rec = _live_file(mid)
-        if rec is None or not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")):
+        download = request.query.get("dl") == "1"
+        if rec is None or (not download and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
             return _bad("That video no longer exists.", 404)
         size = rec.get("file_size")
         if not size:
@@ -555,6 +559,10 @@ def build_web_app(bot, store: Store, username: str,
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
         path = _cache_file(mid)
         headers["Content-Type"] = mimetypes.guess_type(rec["filename"])[0] or "application/octet-stream"
+        if download:
+            # Only PDFs open in place. Anything else (HTML, SVG) must never render on this origin.
+            how = "inline" if headers["Content-Type"] == "application/pdf" else "attachment"
+            headers["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(rec['filename'])}"
         if not path.exists():
             if size <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
                 ok = await _fetch_to_cache(rec, path)
@@ -586,6 +594,8 @@ def build_web_app(bot, store: Store, username: str,
         offset, limit, chosen = _page_args(request.query)
         matching = [_file_json(r) for r in store.stored_between(start, end)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        if request.query.get("sort") == "smallest":
+            matching = _smallest_first(matching)
         page = matching[offset:offset + limit]
         return web.json_response({"title": title, "files": page, "total": len(matching),
                                   "has_more": offset + limit < len(matching), "offset": offset})
@@ -831,6 +841,11 @@ def build_web_app(bot, store: Store, username: str,
         store.update_file(mid, type=kind)
         return web.json_response({"type": kind})
 
+    async def activity(_request):
+        return web.json_response({
+            "opened": listing(store.recently_opened()), "ended": store.ended_shares(),
+            "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
+
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:
         app.router.add_get(route, static)
@@ -861,6 +876,7 @@ def build_web_app(bot, store: Store, username: str,
     for route, handler in (("home", home), ("recent", recent), ("saved", saved), ("duplicates", duplicates)):
         app.router.add_get(f"/api/{route}", handler)
     app.router.add_post("/api/pin", pin)
+    app.router.add_get("/api/activity", activity)
     app.router.add_post("/api/type", set_type)
     app.router.add_get("/api/largest-folders", largest_folders)
     app.router.add_post("/api/bulk", bulk)

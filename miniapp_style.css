@@ -76,3 +76,20 @@ audio { width: 100%; }
 @keyframes pulse { to { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
 .panel-thumb { max-width: 160px; margin: 0 auto 8px; }
+
+/* Visual refresh */
+body { font-size: 15px; line-height: 1.45; -webkit-tap-highlight-color: transparent; }
+h2 { font-size: 22px; margin: 4px 0; letter-spacing: -0.02em; }
+h3 { font-size: 14px; margin: 20px 0 8px; }
+button, input, select { min-height: 40px; border-radius: 10px; }
+button:active { opacity: .7; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid { gap: 10px; }
+.file { border: 1px solid color-mix(in srgb, var(--hint) 22%, transparent); overflow: hidden; }
+.folder { border-left: 3px solid var(--accent); }
+.info { padding: 6px 0; overflow-wrap: anywhere; }
+.picker-box { max-height: 85vh; overflow-y: auto; }
+#tabs button { font-size: 13px; color: var(--hint); }
+#tabs button.on { color: #fff; }
+:root[data-view="list"] .file { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 0 10px; text-align: left; }
+:root[data-view="list"] .file .thumb { grid-row: span 2; width: 56px; }

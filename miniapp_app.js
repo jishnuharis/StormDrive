@@ -90,6 +90,11 @@
   function updateBar() {
     $("bar").hidden = !state.selecting;
     $("picked").textContent = state.picked.size + " selected";
+    const main = window.Telegram?.WebApp?.MainButton;
+    if (main) {
+      if (state.selecting && state.picked.size) { main.setText(`Move ${state.picked.size} file(s)`); main.show(); }
+      else main.hide();
+    }
     $("select-toggle").classList.toggle("on", state.selecting);
     $("select-toggle").textContent = state.selecting ? "Done" : "Select";
     $("move-btn").disabled = state.picked.size === 0;
@@ -202,6 +207,7 @@
 
   function togglePick(id) {
     if (state.picked.has(id)) state.picked.delete(id); else state.picked.add(id);
+    queueMicrotask(updateBar);
     buzz();
   }
 
@@ -263,7 +269,7 @@
     const base = state.mode === "search"
       ? `/api/search?sort=${state.sort}&q=${encodeURIComponent(state.query)}`
       : state.mode === "timeline"
-        ? `/api/timeline/files?key=${encodeURIComponent(state.key)}`
+        ? `/api/timeline/files?sort=${state.sort}&key=${encodeURIComponent(state.key)}`
         : `/api/folder?path=${encodeURIComponent(state.path)}`;
     try {
       const res = await api(`${base}&${listParams(state.offset)}`);
@@ -367,6 +373,7 @@
             ? h("button", { text: "Play", on: { click: () => playVideo(id, f.type === "video" ? "video" : "audio") } }) : null,
           h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
           h("button", { text: "Share", on: { click: () => openShareSheet({ id }) } }),
+          h("button", { text: /\.pdf$/i.test(f.name) ? "View PDF" : "Download", on: { click: () => download(id) } }),
           h("button", { text: "Open in chat", on: { click: () => openFile(id) } }),
           h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
           h("button", { className: "danger", text: "Trash", on: { click: () => trashOne(id) } })),
@@ -561,7 +568,7 @@
     $("q").value = "";
     setStatus("Loading...");
     try {
-      const res = await api(`/api/timeline/files?key=${encodeURIComponent(key)}&${listParams(0)}`);
+      const res = await api(`/api/timeline/files?sort=${state.sort}&key=${encodeURIComponent(key)}&${listParams(0)}`);
       const data = await res.json();
       renderCrumb();
       renderFolders([]);
@@ -730,6 +737,29 @@
     } catch (e) { showError(e); }
   }
 
+  async function download(id) {
+    try {
+      const { url } = await postJson("/api/stream-token", { id, download: true });
+      const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
+      if (!check.ok) throw new Error("This file is too large to download here. Open it in the chat.");
+      window.Telegram.WebApp.openLink(location.origin + url);
+    } catch (e) { showError(e); }
+  }
+
+  async function openActivity(kind) {
+    try {
+      const data = await (await api("/api/activity")).json();
+      const info = (text) => h("div", { className: "info", text });
+      const rows = {
+        opened: () => data.opened.map((f) => button(f.name, () => openFilePanel(f.id))),
+        ended: () => data.ended.map((s) => info(`${s.label} · revoked, used or replaced ${s.at.slice(0, 10)}`)),
+        backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
+      }[kind]();
+      const title = { opened: "Recently opened", ended: "Ended share links", backups: "Latest backups" }[kind];
+      openSheet(title, rows.length ? rows : [info("Nothing here yet.")]);
+    } catch (e) { showError(e); }
+  }
+
   async function showTab(tab) {
     if (tab !== state.tab) { endSelecting(); refreshCards(); }
     state.tab = tab;
@@ -822,7 +852,8 @@
     return [
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
-      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest)], "actions"),
+      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")),
+        button("Ended share links", () => openActivity("ended")), button("Backup status", () => openActivity("backups"))], "actions"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "grid"), toggle("view", "list", "grid")),
         button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on"))], "actions"),
@@ -891,6 +922,7 @@
   });
 
   // ---- wiring ----
+  window.Telegram.WebApp.MainButton?.onClick(openPicker);
   const back = window.Telegram.WebApp.BackButton;
   const overlays = () => ["picker", "sheet"].filter((id) => !$(id).hidden);
   const syncBack = () => {

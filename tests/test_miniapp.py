@@ -640,3 +640,24 @@ def test_new_routes_need_sign_in_and_validate(bot_env):
         return anon.status, ok.status, recent.status, bad.status
 
     assert _run(bot_env, scenario) == (401, 200, 200, 404)
+
+
+def test_download_is_safe_and_activity_is_private(bot_env):
+    async def scenario(client):
+        head = {"X-Init-Data": signed_init_data()}
+        anon = await client.get("/api/activity")
+        forged = await client.get("/stream/1?t=nope&dl=1")
+        ok = await client.get("/api/activity", headers=head)
+        return anon.status, forged.status, ok.status
+
+    assert _run(bot_env, scenario) == (401, 403, 200)
+
+
+def test_revoked_links_are_listed(bot_env):
+    store = make_store(bot_env)
+    store.add_file({"message_id": 811, "filename": "s.pdf", "folder": "Root", "type": "document"})
+    store.create_share(811, 1)
+    store.revoke_share_token(811)
+    store.record_open(811)
+    assert store.ended_shares()[0]["label"] == "s.pdf"
+    assert store.recently_opened()[0]["message_id"] == 811

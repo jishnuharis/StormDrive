@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS folders (
 
 CREATE TABLE IF NOT EXISTS pins (path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS recent_folders (path TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS opened (message_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ended_shares (label TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folder_shares (
     path       TEXT PRIMARY KEY,
     token      TEXT NOT NULL UNIQUE,
@@ -574,7 +576,27 @@ class Store:
             )
         return token
 
+    def record_open(self, message_id: int) -> None:
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO opened VALUES (?, ?)", (message_id, now_ist_iso()))
+
+    def recently_opened(self, limit: int = 30) -> list[dict]:
+        rows = self._query("SELECT message_id FROM opened ORDER BY at DESC, rowid DESC LIMIT ?", (limit,))
+        found = (self.get_file(r["message_id"]) for r in rows)
+        return [f for f in found if f and not f.get("deleted_at")]
+
+    def _log_ended(self, label: str) -> None:
+        with self._tx() as c:
+            c.execute("INSERT INTO ended_shares VALUES (?, ?)", (label, now_ist_iso()))
+
+    def ended_shares(self) -> list[dict]:
+        rows = self._query("SELECT label, at FROM ended_shares ORDER BY rowid DESC LIMIT 50")
+        return [dict(r) for r in rows]
+
     def revoke_share_token(self, message_id: int) -> None:
+        rec = self.get_file(message_id)
+        if rec and rec.get("share_token"):
+            self._log_ended(rec["filename"])
         with self._tx() as c:
             c.execute(
                 "UPDATE files SET share_token = NULL, share_expires_at = NULL, share_once = NULL "
@@ -619,6 +641,8 @@ class Store:
         return dict(rows[0]) if rows else None
 
     def revoke_folder_share(self, path: str) -> None:
+        if self._query("SELECT 1 FROM folder_shares WHERE path = ?", (normalize_path(path),)):
+            self._log_ended(normalize_path(path))
         with self._tx() as c:
             c.execute("DELETE FROM folder_shares WHERE path = ?", (normalize_path(path),))
 
