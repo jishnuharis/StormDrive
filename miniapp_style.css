@@ -100,6 +100,7 @@ label.field,label.info{display:flex;flex-wrap:nowrap;gap:12px;align-items:center
 
 /* accessibility preferences */
 /* Scales every rem-based size at once: 112.5% of a 16px root is 18px. */
+:root[data-text=small]{font-size:87.5%}
 :root[data-text=large]{font-size:112.5%}
 :root[data-contrast=high]{--hint:var(--fg);--line:var(--fg)}
 :root[data-motion=reduced] *{animation:none!important;transition:none!important}
@@ -355,3 +356,24 @@ button{transition:transform .2s var(--ease),background-color .2s var(--ease),col
 .listrow .label{overflow:hidden}.hint{color:var(--hint)}
 p,.info,.empty small,.hint:not(.one){text-wrap:pretty}
 @media(max-width:359px){.tiles{grid-auto-flow:row;grid-template-columns:1fr 1fr}}
+
+/* compact chrome: a shorter header and tab bar leave more room for files */
+header{padding:calc(8px + env(safe-area-inset-top)) var(--edge) 4px}
+header .gap-top{margin-top:4px}
+header #q,header .bar-top button,header .path button,header .gap-top>button{min-height:38px;height:38px;padding-block:0}
+header .bar-top button{width:38px}
+header .path .crumb button{height:32px;min-height:32px}
+.chips{display:flex;flex-wrap:nowrap;overflow-x:auto;margin-top:4px;scrollbar-width:none}
+.chips .chip{flex:none;min-height:34px}
+#tabs{bottom:calc(4px + env(safe-area-inset-bottom));padding:2px;border-radius:20px}
+#tabs button{min-height:46px;gap:0}
+#tabs .ico{width:44px;height:26px}
+body{padding-bottom:calc(122px + env(safe-area-inset-bottom))}
+.dock{bottom:calc(62px + env(safe-area-inset-bottom))}
+#upload-btn{width:50px;height:50px;bottom:calc(68px + var(--dock,0px) + env(safe-area-inset-bottom))}
+#toast{right:calc(var(--edge) + 60px);bottom:calc(68px + var(--dock,0px) + env(safe-area-inset-bottom))}
+#queue-chip{bottom:calc(122px + env(safe-area-inset-bottom))}
+.setting select{flex:none;max-width:55%}
+.screen-body>*{flex-shrink:0}
+.screen-body>.screen-stage{flex-shrink:1}
+@media(min-width:900px){#tabs{bottom:0}body{padding-bottom:110px}}

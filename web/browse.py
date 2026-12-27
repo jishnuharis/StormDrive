@@ -156,7 +156,13 @@ def register(app: web.Application, ctx: Context) -> None:
         offset, limit, chosen = _page_args(request.query)
         matching = [_file_json(r) for r in await _db(store.stored_between, start, end)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
-        if request.query.get("sort") == "smallest":
+        if request.query.get("sort") == "oldest":
+            matching.sort(key=lambda f: str(f.get("stored_at")))
+        elif request.query.get("sort") == "alpha":
+            matching.sort(key=lambda f: f["name"].lower())
+        elif request.query.get("sort") == "size":
+            matching.sort(key=lambda f: f["size"] or 0, reverse=True)
+        elif request.query.get("sort") == "smallest":
             matching = _smallest_first(matching)
         elif request.query.get("sort") == "modified":
             matching = _last_changed(matching)

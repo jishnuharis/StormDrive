@@ -1,35 +1,28 @@
-# StormDrive Mini App report
+# StormDrive Mini App notes
 
-## Added
-Uploads (50 MB), file and folder share links, five tabs, bulk copy/rename/favourite, duplicate
-cleaner, photo preview, audio and video playback, PDF view and download, recently opened,
-revoked and expired links, backup status, type correction, largest folders, pausable and
-resumable uploads (2 MB chunks; unfinished uploads are kept for 24 hours), and an Uploads view
-under Recent with every stored, duplicate and failed upload.
+Developer notes. For features and setup, see the [README](README.md#mini-app).
+
+## Files
+`miniapp.py` starts the web server, `web/` holds the API, and `miniapp_page.html`, `miniapp_app.js`
+and `miniapp_style.css` are the page. PDF.js and the fonts are served from this repository.
+
+## Screens
+Sheets slide up over the drive. Full screens (storage, timeline, trash, preview and so on) cover it,
+and Back goes up one level before closing. Cards inside full screens open files but cannot be multi-selected.
 
 ## Database
-Three new tables, created automatically: `opened`, `ended_shares`, `upload_log`. No existing data changes.
-Unfinished uploads are kept as files in an `upload-sessions` folder next to the database.
-No new environment variables. Deploy on Railway as before.
+The Mini App adds three tables, created automatically: `opened`, `ended_shares`, `upload_log`.
+Unfinished uploads are kept in an `upload-sessions` folder next to the database for 24 hours.
 
-## New endpoints
-upload, share, home, recent, saved, duplicates, pin, type, largest-folders, bulk, activity.
-Resumable upload: `POST upload/start`, `GET upload/{id}` (position), `POST upload/{id}/chunk?offset=N`,
-`POST upload/{id}/finish`, `DELETE upload/{id}`. Upload history: `GET upload-log`.
+## API
+All `/api` routes need the owner's Telegram sign-in data. A request that changes files takes at most
+200 IDs; the page splits larger selections (bulk rename is the exception).
+Resumable upload (2 MB chunks): `POST upload/start`, `GET upload/{id}`, `POST upload/{id}/chunk?offset=N`,
+`POST upload/{id}/finish`, `DELETE upload/{id}`. History: `GET upload-log`.
 
-## Security
-Owner sign-in on every /api route. Downloads use short-lived tokens; only PDFs open inline.
-
-## Limits
-Download, PDF and playback follow the Bot API and MTProto size limits. Ended links are logged
-only from this version on; expired links show while the database still holds them. Backup status is read-only.
+## Downloads and playback
+`/stream/{id}` needs a short-lived, HttpOnly cookie for that file. Only PDFs open inline.
+Size limits follow the Bot API, or MTProto when it is set up.
 
 ## Not verified
-Real Telegram, real phones, Railway, and visual layout.
-
-## Tests
-`pytest` (backend, including the resumable upload routes, duplicates, cancel and failures).
-`cd tests/frontend && npm install && npm test` (Linux) checks all five tabs for sideways scrolling
-and page errors at 320, 390 and 768 px with fake data. `npm run flows` opens every panel and
-control (about 65 checks), including pause, resume and the Uploads view, against a fake server.
-Both run in Chromium with fake data; neither talks to Telegram.
+Real Telegram clients, real phones and Railway. Browser tests run in Chromium against a fake server.

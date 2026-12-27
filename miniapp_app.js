@@ -9,10 +9,9 @@
   const LONG_PRESS_MS = 450;
 
   const state = {
-    mode: "folder",      // "folder", "search" or "timeline"
+    mode: "folder",      // "folder" or "search"
     path: "Root",
     query: "",
-    key: "",             // timeline period key, such as "t", "w" or "m:2026-12"
     filter: "all",
     sort: "newest",
     offset: 0,
@@ -159,6 +158,15 @@
     box.hidden = false;
     if (!sticky) toastTimer = setTimeout(() => { box.hidden = true; }, label ? 8000 : 3500);
   }
+  // The server takes at most 200 files per request.
+  async function inBatches(url, ids, extra = {}) {
+    const total = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      const data = await postJson(url, { ...extra, ids: ids.slice(i, i + 200) });
+      Object.entries(data).forEach(([k, v]) => { if (typeof v === "number") total[k] = (total[k] || 0) + v; });
+    }
+    return total;
+  }
   function offerUndo(text, ids) {
     toast(text, "Undo", async () => {
       try {
@@ -255,26 +263,45 @@
   }
 
   // Full-page screens cover the drive and the tabs. The back button returns to the page underneath.
-  function openScreen(title, children) {
-    if (!$("sheet").hidden) closeSheet();
-    stopMedia();
+  let screenUp = null;    // where Back goes from the current screen; null closes it
+  let screenList = null;  // redraws the list screen underneath a viewer
+  let onList = false;     // true while that list is what is showing
+  // up: the parent screen. self: redraw this list. viewer: Back returns to the last list. quiet: a redraw.
+  function openScreen(title, children, { up = null, self = null, viewer = false, quiet = false } = {}) {
+    if (!quiet) {
+      if (!$("sheet").hidden) closeSheet();
+      stopMedia();
+    }
+    if (viewer) screenUp = screenList;
+    else { screenUp = up; screenList = self; }
+    onList = !viewer && !!self;
     $("screen-title").textContent = title;
     document.title = `${title} · StormDrive`;
     $("screen-body").replaceChildren(...children);
     $("screen").hidden = false;
     document.body.classList.add("screen-open");
     $("screen-title").tabIndex = -1;
-    $("screen-title").focus({ preventScroll: true });
+    if (!quiet) { $("screen-body").scrollTop = 0; $("screen-title").focus({ preventScroll: true }); }
     syncBack();
   }
 
+  function goBack() {
+    if (!screenUp) return closeScreen();
+    const up = screenUp;
+    screenUp = null;
+    stopMedia();
+    up();
+  }
+
   function closeScreen() {
+    screenUp = screenList = null;
+    onList = false;
     stopMedia();
     $("screen").hidden = true;
     $("screen-body").replaceChildren();
     document.body.classList.remove("screen-open");
     const tab = state.tab || "home";
-    document.title = tab === "home" ? "StormDrive" : `${tab[0].toUpperCase() + tab.slice(1)} · StormDrive`;
+    document.title = tab === "home" ? "StormDrive" : `${tabTitle(tab)} · StormDrive`;
     syncBack();
   }
 
@@ -282,18 +309,14 @@
   // Pin and share only mean something inside a folder, so they are off everywhere else.
   function syncToolbar() {
     const inFolder = state.mode === "folder" && state.path !== "Root";
-    document.querySelectorAll(".toolbar [data-needs-folder]").forEach((b) => { b.disabled = !inFolder; });
+    ["pin-btn", "share-folder-btn"].forEach((id) => { $(id).disabled = !inFolder; });
   }
   function renderCrumb() {
     syncToolbar();
     const box = $("crumb");
     box.innerHTML = "";
     if (state.mode === "search") {
-      box.appendChild(h("button", { text: `Search: ${state.query}` }));
-      return;
-    }
-    if (state.mode === "timeline") {
-      box.appendChild(h("button", { text: "Timeline", on: { click: openTimeline } }));
+      box.appendChild(h("button", { text: state.query ? `Search: ${state.query}` : "Filtered files" }));
       return;
     }
     const parts = state.path.split("/");
@@ -323,7 +346,7 @@
     $("more").hidden = !state.hasMore;
   }
 
-  function fileCard(f) {
+  function fileCard(f, selectable = true) {
     const card = h("button", { className: "file" + (state.picked.has(f.id) ? " picked" : ""), "data-id": f.id });
     const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24));
     Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
@@ -361,6 +384,7 @@
     card.addEventListener("pointerdown", (e) => {
       clearTimeout(pressTimer);
       suppressClick = false;
+      if (!selectable) return;
       const list = document.documentElement.dataset.view === "list";
       from = e.pointerType === "touch" && list && !state.selecting ? [e.clientX, e.clientY] : null;
       pressTimer = setTimeout(() => {
@@ -383,7 +407,7 @@
     });
     if (["audio", "music", "voice"].includes(f.type)) card.dataset.audio = "1";
     if (f.type === "photo" || f.type === "image") card.dataset.photo = "1";
-    loadThumb(f.id, thumb);
+    if (pref("thumbs") !== "off") loadThumb(f.id, thumb);
     return card;
   }
 
@@ -442,6 +466,12 @@
     if (adv.here && state.path !== "Root") extra.set("folder", state.path);
     ["fav", "shared", "dup", "days", "min", "max"].forEach((k) => { if (adv[k]) extra.set(k, adv[k]); });
     return `/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${extra}`;
+  }
+
+  function clearSearch() {
+    adv = {};
+    $("filters-btn").classList.remove("on");
+    loadFolder(state.path);
   }
 
   function searchNow() {
@@ -504,9 +534,7 @@
     loadingMore = seq;
     const base = state.mode === "search"
       ? searchUrl(state.query)
-      : state.mode === "timeline"
-        ? `/api/timeline/files?sort=${state.sort}&key=${encodeURIComponent(state.key)}`
-        : `/api/folder?path=${encodeURIComponent(state.path)}`;
+      : `/api/folder?path=${encodeURIComponent(state.path)}`;
     try {
       const res = await api(`${base}&${listParams(state.offset)}`);
       const data = await res.json();
@@ -556,9 +584,9 @@
   }
 
   function reload() {
+    if (onList && !$("screen").hidden) screenList();
     if (state.tab && state.tab !== "files") return showTab(state.tab);
     if (state.mode === "search") runSearch(state.query);
-    else if (state.mode === "timeline") showPeriod(state.key);
     else loadFolder(state.path);
   }
 
@@ -652,7 +680,7 @@
           row("Rename", "", h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } }))),
           row("Tags", f.tags.join(", ") || "None", h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } }))),
           row("Note", f.note ? "Added" : "None", h("div", { className: "field" }, noteInput, h("button", { text: "Save note", on: { click: saveNote } }))),
-          h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
+          h("button", { text: "Move", on: { click: () => { closeSheet(); state.picked = new Set([id]); openPicker(); } } }),
           h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
           row("Type", f.type, h("div", { className: "field" }, kind)),
           h("button", { text: "Open in chat", on: { click: () => openFile(id) } })),
@@ -729,7 +757,7 @@
           bar("download", "Download", undefined, () => download(id)),
           bar("share", "Share", undefined, () => openShareSheet({ id })),
           bar("info", "File info", undefined, () => openFilePanel(id)),
-          bar("forward", "Next", next))]);
+          bar("forward", "Next", next))], { viewer: true });
       viewStep = (dir) => { const to = dir < 0 ? prev : next; if (to !== undefined) showPreview(to); };
     } catch (e) { if (seq === viewSeq) showError(e); }
   }
@@ -790,7 +818,7 @@
         } } });
         playlist = h("div", { className: "actions" }, h("button", { text: "Previous", on: { click: () => go(-1) } }),
           h("button", { text: "Next", on: { click: () => go(1) } }), mix);
-        media.addEventListener("ended", () => { if (media.closest("#mini")) closeMini(); else go(1); });
+        media.addEventListener("ended", () => { if (media.closest("#mini") || pref("autonext") === "off") closeMini(); else go(1); });
       }
       const controls = h("div", { className: "actions" }, speed, loop,
         h("button", { className: "primary", text: "Download", on: { click: () => download(id) } }),
@@ -798,7 +826,7 @@
       if (tag === "video") {
         media.classList.add("player");
         media.removeAttribute("controls");
-        openScreen("Video", [videoDeck(media), note, controls]);
+        openScreen("Video", [videoDeck(media), note, controls], { viewer: true });
       } else {
         openSheet("Player", [media, note, ...(playlist ? [playlist] : []), controls]);
       }
@@ -840,8 +868,10 @@
     return deck;
   }
 
+  const asks = () => pref("confirm") !== "off";
+
   async function trashOne(id) {
-    if (!(await confirmBox("Move this file to Trash? It stays there for 30 days."))) return;
+    if (asks() && !(await confirmBox("Move this file to Trash? It stays there for 30 days."))) return;
     try {
       await postJson("/api/trash", { ids: [id] });
       closeSheet();
@@ -854,9 +884,9 @@
   async function trashPicked() {
     const ids = Array.from(state.picked);
     if (!ids.length) return;
-    if (!(await confirmBox(`Move ${ids.length} file(s) to Trash? They stay there for 30 days.`))) return;
+    if (asks() && !(await confirmBox(`Move ${ids.length} file(s) to Trash? They stay there for 30 days.`))) return;
     try {
-      const data = await postJson("/api/trash", { ids });
+      const data = await inBatches("/api/trash", ids);
       endSelecting();
       offerUndo(`Moved ${data.trashed} file(s) to Trash.`, ids);
       reload();
@@ -880,7 +910,7 @@
   async function moveTo(dest) {
     const ids = Array.from(state.picked);
     try {
-      const data = await postJson("/api/move", { ids, dest });
+      const data = await inBatches("/api/move", ids, { dest });
       $("picker").hidden = true;
       endSelecting();
       setStatus(`Moved ${data.moved} file(s).`);
@@ -1037,37 +1067,28 @@
   }
 
   // ---- timeline and storage ----
-  async function openTimeline() {
+  async function openTimeline(quiet) {
     try {
-      const res = await api("/api/timeline");
-      const data = await res.json();
-      const buttons = data.quick.concat(data.months).map((p) => h("button", {
-        className: "folder", text: `${p.label} (${p.count})`,
-        on: { click: () => showPeriod(p.key) },
-      }));
-      openSheet("Timeline", [h("div", { className: "folders" }, buttons)]);
+      const data = await (await api("/api/timeline")).json();
+      const rows = data.quick.concat(data.months).map((p) =>
+        menuRow("recent", `${p.label} (${p.count})`, () => showPeriod(p.key)));
+      openScreen("Timeline", [h("div", { className: "menu" }, ...rows)], { self: () => openTimeline(true), quiet: quiet === true });
     } catch (e) { showError(e); }
   }
 
-  async function showPeriod(key) {
-    closeSheet();
-    if (state.mode !== "timeline" || state.key !== key) endSelecting();
-    state.mode = "timeline";
-    state.key = key;
-    state.query = "";
-    state.offset = 0;
-    $("q").value = "";
-    setStatus("Loading...");
+  async function showPeriod(key, shown = 60, quiet = false) {
     try {
-      const res = await api(`/api/timeline/files?sort=${state.sort}&key=${encodeURIComponent(key)}&${listParams(0)}`);
-      const data = await res.json();
-      renderCrumb();
-      renderFolders([]);
-      $("files-title").textContent = `${data.title}: ${data.total} file(s)`;
-      state.hasMore = data.has_more;
-      state.offset = data.files.length;
-      renderFiles(data.files, true);
-      setStatus(data.files.length ? "" : "Nothing stored in this period.");
+      const url = `/api/timeline/files?key=${encodeURIComponent(key)}&sort=${state.sort}`;
+      let data, files = [];
+      do {
+        data = await (await api(`${url}&offset=${files.length}`)).json();
+        files = files.concat(data.files);
+      } while (data.has_more && files.length < shown && data.files.length);
+      const body = files.length
+        ? [h("div", { className: "info", text: `${data.total} file(s)` }), h("div", { className: "grid" }, ...files.map((f) => fileCard(f, false)))]
+        : [emptyState("Nothing stored in this period", "Pick another period.")];
+      if (data.has_more) body.push(button("Load more", () => showPeriod(key, files.length + 60, true)));
+      openScreen(data.title, body, { up: () => openTimeline(), self: () => showPeriod(key, shown, true), quiet });
     } catch (e) { showError(e); }
   }
 
@@ -1082,19 +1103,15 @@
     node.append(svg("circle", { cx: lx, cy: ly, r: 4, fill: "currentColor" }));
     return h("div", { className: "chart" }, node, h("small", { text: `${rows[0].day} to ${rows[rows.length - 1].day}` }));
   }
-  async function openStorage() {
-    const path = state.mode === "folder" ? state.path : "Root";
+  async function openStorage(path = "Root", quiet = false) {
     try {
-      const res = await api(`/api/storage?path=${encodeURIComponent(path)}`);
-      const data = await res.json();
+      const data = await (await api(`/api/storage?path=${encodeURIComponent(path)}`)).json();
       const total = data.size || 1;
       const types = data.types.map((t) => h("div", { className: "listrow" },
         h("div", { className: "label", text: t.type }),
         h("div", { className: "info", text: `${fmtSize(t.size)} (${Math.round((t.size * 100) / total)}%)` })));
-      const folders = data.folders.map((f) => h("div", { className: "listrow" },
-        h("div", { className: "label folder-label" }, icon("folder", 18), h("span", { text: `${f.name} · ${f.count} file(s)` })),
-        h("div", { className: "info", text: fmtSize(f.size) }),
-        h("button", { text: "Open", on: { click: () => { closeSheet(); loadFolder(f.path); } } })));
+      const folders = data.folders.map((f) => menuRow("folder",
+        `${f.name} · ${f.count} file(s) · ${fmtSize(f.size) || "0 B"}`, () => openStorage(f.path)));
       const history = async (days) => (await (await api(`/api/size-history?days=${days}`)).json()).days;
       const chart = h("div", { className: "chart-wrap" }, trend(await history(30)));
       const periods = [["1M", 30], ["3M", 90], ["6M", 180], ["1Y", 365]];
@@ -1102,15 +1119,17 @@
         text: label, className: i === 0 ? "on" : "", "aria-pressed": String(i === 0),
         on: { click: async () => {
           [...pick.children].forEach((b, j) => { b.classList.toggle("on", j === i); b.setAttribute("aria-pressed", String(j === i)); });
-          chart.replaceChildren(trend(await history(days)));
+          try { chart.replaceChildren(trend(await history(days))); } catch (e) { showError(e); }
         } } })));
       openScreen(`Storage: ${data.path.split("/").join(" › ")}`, [
         hero({ size: data.size, types: data.types }),
-        h("h3", { text: "Stored over time" }), pick, chart,
-        h("div", { className: "info", text: `${data.count} file(s) in this area` }),
+        h("div", { className: "info", text: `${data.count} file(s) in this folder and its subfolders` }),
+        button("Show in Files", () => { closeScreen(); openFolder(data.path); }),
+        h("h3", { text: "By folder" }),
+        folders.length ? h("div", { className: "menu" }, ...folders) : h("div", { className: "info", text: "No subfolders here." }),
         h("h3", { text: "By type" }), ...types,
-        h("h3", { text: "By folder" }), ...folders,
-      ]);
+        h("h3", { text: "Whole drive over time" }), pick, chart,
+      ], { up: path === "Root" ? null : () => openStorage(parentOf(path)), self: () => openStorage(path, true), quiet });
     } catch (e) { showError(e); }
   }
 
@@ -1489,7 +1508,7 @@
     ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
     applyAccent(pref("accent"));
   }
-  document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab)));
+  document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab === "more" ? "gear" : b.dataset.tab)));
   $("upload-btn").replaceChildren(icon("upload", 26));
   $("upload-btn").setAttribute("aria-label", "Upload");
   const button = (text, click) => h("button", { text, on: { click } });
@@ -1502,7 +1521,7 @@
     items.length ? h("div", { className: cls }, ...items) : emptyState("Nothing here yet", "Files and folders you add will show up here.")];
   const openFolder = async (path) => { showTab("files"); await loadFolder(path); };
   const folderButtons = (paths) => paths.map((p) => folderTile(p.replace(/^Root\//, ""), "Folder", () => openFolder(p)));
-  const cards = (files) => files.map(fileCard);
+  const cards = (files, selectable) => files.map((f) => fileCard(f, selectable));
 
   let recentLimit = 60;
   let recentView = "all";
@@ -1626,7 +1645,7 @@
       const data = await (await api("/api/activity")).json();
       const info = (text) => h("div", { className: "info", text });
       const rows = {
-        opened: () => (data.opened.length ? [h("div", { className: "grid" }, ...cards(data.opened))] : []),
+        opened: () => (data.opened.length ? [h("div", { className: "grid" }, ...cards(data.opened, false))] : []),
         ended: () => data.ended.map((s) => info(`${s.label} · revoked, used or replaced ${s.at.slice(0, 10)}`)),
         expired: () => data.expired.map((s) => info(`${s.label} · expired ${s.at.slice(0, 10)}`)),
         backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
@@ -1636,10 +1655,12 @@
     } catch (e) { showError(e); }
   }
 
+  const tabTitle = (tab) => (tab === "more" ? "Settings" : tab[0].toUpperCase() + tab.slice(1));
+
   async function showTab(tab) {
     if (tab !== state.tab) { endSelecting(); refreshCards(); }
     state.tab = tab;
-    const title = tab[0].toUpperCase() + tab.slice(1);
+    const title = tabTitle(tab);
     document.title = tab === "home" ? "StormDrive" : `${title} · StormDrive`;
     const pageTitle = () => h("h2", { className: "page-title", text: title });
     const files = tab === "files";
@@ -1699,7 +1720,7 @@
           if (!days.has(day)) days.set(day, []);
           days.get(day).push(f);
         });
-        const today = new Date();
+        const today = new Date(Date.now() + 5.5 * 36e5);
         const dayKey = (d) => d.toISOString().slice(0, 10);
         const yesterday = new Date(today.getTime() - 864e5);
         const label = (day) => day === dayKey(today) ? "Today" : day === dayKey(yesterday) ? "Yesterday"
@@ -1731,13 +1752,15 @@
 
   function listTools(view) {
     const q = h("input", { type: "search", placeholder: "Search this list" });
-    const type = h("select", {}, ...["all", "photo", "video", "document", "audio"].map((v) => h("option", { value: v, text: v })));
+    const type = h("select", {}, ...["all", "photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v })));
     const sort = h("select", {}, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
     const cardsNow = [...view.querySelectorAll(".file")];
     const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
     const apply = () => cardsNow.forEach((c) => {
       const kind = c.querySelector(".thumb").dataset.type || "";
-      c.hidden = !name(c).includes(q.value.trim().toLowerCase()) || (type.value !== "all" && !({ photo: ["photo", "image"], video: ["video"], document: ["document", "code"], audio: ["audio", "voice"] }[type.value] || []).includes(kind));
+      const groups = { photo: ["photo", "image"], video: ["video"], document: ["document", "code"], audio: ["audio", "voice", "music"] };
+      const match = type.value === "all" || (type.value === "other" ? !Object.values(groups).flat().includes(kind) : groups[type.value].includes(kind));
+      c.hidden = !name(c).includes(q.value.trim().toLowerCase()) || !match;
     });
     q.addEventListener("input", apply);
     type.addEventListener("change", apply);
@@ -1782,24 +1805,44 @@
     const themes = h("div", { className: "setting" }, h("span", { text: "Theme" }), h("div", { className: "segment" },
       ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
         h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), on: { click: () => set("theme", v) } }))));
+    const segment = (label, key, options, fallback) => {
+      const now = pref(key) || fallback;
+      return h("div", { className: "setting" }, h("span", { text: label }), h("div", { className: "segment" },
+        ...options.map(([v, text]) => h("button", { text, className: v === now ? "on" : "", "aria-pressed": String(v === now), on: { click: () => set(key, v) } }))));
+    };
+    const order = h("select", { "aria-label": "Default sort" },
+      ...[...$("sort").options].map((o) => h("option", { value: o.value, text: o.text })));
+    order.value = state.sort;
+    order.addEventListener("change", () => { pref("sort", order.value); applySort(); loadFolder(state.path); });
+    const clearStored = (label, key, done) => menuRow("trash", label, () => {
+      try { localStorage.removeItem(key); } catch (e) { /* nothing to clear */ }
+      setStatus(done);
+    });
     return [
       profile,
       ...section("Manage", [menuRow("trash", "Trash", openTrash), menuRow("link", "Shared links", openShares),
-        menuRow("copy", "Duplicate cleaner", openDuplicates), menuRow("folder", "All folders", openFolders), menuRow("recent", "Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
-      ...section("Storage", [menuRow("chart", "Storage analytics", openStorage), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", openBackup)], "menu"),
-      ...section("Application", [themes,
+        menuRow("copy", "Duplicate cleaner", openDuplicates), menuRow("folder", "All folders", openFolders), menuRow("recent", "Timeline", () => openTimeline())], "menu"),
+      ...section("Storage", [menuRow("chart", "Storage analytics", () => openStorage()), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", openBackup)], "menu"),
+      ...section("Appearance", [themes, accentRow,
+        segment("Text size", "text", [["small", "Small"], ["default", "Medium"], ["large", "Large"]], "default"),
         flip("Grid layout", "view", "grid", "list", "list"),
-        flip("Haptics", "haptics", "on", "off", "on"),
-        flip("Large text", "text", "large", "default", "default"),
         flip("High contrast", "contrast", "high", "default", "default"),
-        flip("Reduce motion", "motion", "reduced", "default", "default"),
-        accentRow,
+        flip("Reduce motion", "motion", "reduced", "default", "default")], "menu"),
+      ...section("Behaviour", [
+        segment("Start screen", "start", [["home", "Home"], ["files", "Files"]], "home"),
+        h("div", { className: "setting" }, h("span", { text: "Default sort" }), order),
+        flip("Show thumbnails", "thumbs", "on", "off", "on"),
+        flip("Ask before Trash", "confirm", "on", "off", "on"),
+        flip("Play next track", "autonext", "on", "off", "on"),
+        flip("Haptics", "haptics", "on", "off", "on"),
         button("Reset preferences", () => {
           pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
-          [["theme", "system"], ["view", "list"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
+          [["theme", "system"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
-          applyPrefs(); showTab("more");
+          applyPrefs(); applySort(); loadFolder(state.path); showTab("more");
         })], "menu"),
+      ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),
+        clearStored("Clear download history", "downloads", "Download history cleared.")], "menu"),
       h("div", { className: "menu" }, menuRow("info", "About StormDrive", () => setStatus("StormDrive keeps your files in your Telegram archive group."))),
       h("div", { className: "info", text: "Back up and restore in the bot chat." }),
     ];
@@ -1831,7 +1874,7 @@
         const list = chosen.slice(0, 8).map((f) => `${f.folder}/${f.name}`).join("\n");
         if (!(await confirmBox(`Move ${chosen.length} ticked file(s) to Trash?\n${list}`.slice(0, 250)))) return;
         try {
-          await postJson("/api/trash", { ids: chosen.map((f) => f.id) });
+          await inBatches("/api/trash", chosen.map((f) => f.id));
           openDuplicates();
         } catch (e) { showError(e); }
       };
@@ -1858,7 +1901,8 @@
 
   async function bulk(action, extra) {
     try {
-      await postJson("/api/bulk", { action, ids: [...state.picked], ...extra });
+      if (action === "rename") await postJson("/api/bulk", { action, ids: [...state.picked], ...extra });
+      else await inBatches("/api/bulk", [...state.picked], { action, ...extra });
       closeSheet(); endSelecting(); refreshCards(); reload();
     } catch (e) { showError(e); closeSheet(); }
   }
@@ -1900,13 +1944,14 @@
   // Closes the topmost layer: a picker or sheet first, then a full-page screen.
   function closeTop(open) {
     if (open === "sheet") closeSheet();
-    else if (open === "screen") closeScreen();
+    else if (open === "screen") goBack();
     else if (open) $(open).hidden = true;
   }
   back?.onClick(() => {
     const open = overlays()[0];
     if (open) closeTop(open);
     else if (state.selecting) { endSelecting(); refreshCards(); }
+    else if (state.tab === "files" && state.mode === "search") clearSearch();
     else if (state.tab === "files" && state.path !== "Root") loadFolder(parentOf(state.path));
     else showTab("home");
   });
@@ -1925,7 +1970,7 @@
       $("all-btn").click();
     }
   });
-  $("screen-back").addEventListener("click", closeScreen);
+  $("screen-back").addEventListener("click", goBack);
   $("refresh-btn").addEventListener("click", reload);
   $("pin-btn").addEventListener("click", togglePin);
   $("share-folder-btn").addEventListener("click", () => {
@@ -1939,7 +1984,8 @@
     if (files.length) chooseUpload(files);
   });
   $("up").addEventListener("click", () => {
-    if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
+    if (state.mode === "search") clearSearch();
+    else if (state.path !== "Root") loadFolder(parentOf(state.path));
   });
   pullToRefresh();
   Object.assign(ICONS, {
@@ -1971,17 +2017,6 @@
     play: "M8 5l11 7-11 7z", share: "M12 15V4m-4 4l4-4 4 4M5 13v7h14v-7",
     download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
   });
-  // Icon row under the path, as on the design board; each icon runs the same action as its menu item.
-  const toolbar = h("div", { className: "toolbar" },
-    h("button", { "aria-label": "Refresh", on: { click: () => $("refresh-btn").click() } }, icon("refresh", 20)),
-    h("button", { "aria-label": "Pin folder", "data-needs-folder": "", on: { click: () => $("pin-btn").click() } }, icon("pin", 20)),
-    h("button", { "aria-label": "Share folder", "data-needs-folder": "", on: { click: () => $("share-folder-btn").click() } }, icon("share", 20)),
-    h("button", { "aria-label": "More folder options", on: { click: (e) => {
-      // Stop the click here: the page closes the options sheet on any click outside it, and this one would close it at once.
-      e.stopPropagation();
-      $("tools-btn").click();
-    } } }, icon("dots", 20)));
-  document.querySelector("header").append(toolbar);
   syncToolbar();
   $("tools-btn").addEventListener("click", () => setToolsOpen($("folder-tools").hidden));
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
@@ -2034,11 +2069,19 @@
   $("cancel-btn").addEventListener("click", () => { endSelecting(); refreshCards(); });
   $("move-btn").addEventListener("click", openPicker);
   $("trash-btn").addEventListener("click", trashPicked);
-  $("picker-close").addEventListener("click", () => { $("picker").hidden = true; });
+  $("picker-close").addEventListener("click", () => {
+    $("picker").hidden = true;
+    if (!state.selecting) state.picked = new Set();
+  });
   $("folder-btn").addEventListener("click", openFolderPanel);
 
+  function applySort() {
+    state.sort = pref("sort") || "newest";
+    $("sort").value = state.sort;
+  }
   applyPrefs();
+  applySort();
   updateBar();
   if (!initData) setStatus("Open this from your bot in Telegram.");
-  else { loadFolder("Root"); showTab("home"); }
+  else { loadFolder("Root"); showTab(pref("start") === "files" ? "files" : "home"); }
 })();

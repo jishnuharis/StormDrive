@@ -4,7 +4,9 @@ A private Telegram bot that turns a private group into a file archive. You send 
 
 Only the owner can use the bot. Anyone else who joins the archive group is removed automatically.
 
-![StormDrive Mini App: home, files, file details and storage views](screenshots/miniapp.png)
+![StormDrive Mini App: home, files, file details and storage analytics](screenshots/miniapp.png)
+
+![StormDrive Mini App: settings, timeline and shared links](screenshots/miniapp-settings.png)
 
 *Screenshots use sample data.*
 
@@ -12,6 +14,7 @@ Only the owner can use the bot. Anyone else who joins the archive group is remov
 
 - Folder tree with create, rename, move and delete. Empty folders are kept.
 - Store mode: send files into the open folder. Files sent outside Store mode go to an Inbox folder.
+- Mini App inside Telegram: browse, upload, preview, play, share and manage the drive (see [Mini App](#mini-app)).
 - Browse as a list or as cards. Cards show a rendered thumbnail with a duration badge for videos, like a phone gallery.
 - Search by file name, scoped to the current folder or all folders, filtered to the last 7 or 30 days.
 - Browse by type, Recent and Favourites views.
@@ -23,7 +26,7 @@ Only the owner can use the bot. Anyone else who joins the archive group is remov
 - Share links can be revoked at any time.
 - Tags and notes on files, both matched by search.
 - Pinned folders on the main menu, and recent folders when storing, moving or copying.
-- Sort by date, name or size. Undo right after a delete.
+- Sort by date added, name, size, type or last change. Undo right after a delete.
 - Duplicate cleaner that keeps one copy and moves the rest to Trash.
 - Share a file or a whole folder for 1 hour, 1 day, 7 days, or one time.
 - Daily automatic backup to the owner's DM, and manual `/backup` and `/restore`.
@@ -53,6 +56,8 @@ Configuration is through environment variables.
 | `OWNER_ID` | yes | Your Telegram user ID. The only user who can operate the bot |
 | `DB_PATH` | no | SQLite database path. Default `stormdrive.sqlite` |
 | `API_ID`, `API_HASH` | no | From [my.telegram.org](https://my.telegram.org). Enables previews for videos over 20 MB |
+| `PORT` | no | Port for the Mini App web server. The Mini App is off when unset. Railway sets it for you |
+| `PUBLIC_URL` | no | Public HTTPS address of the Mini App. Adds the **Drive** menu button in your chat and fills in the link preview |
 | `BACKUP_UPLOAD_URL` | no | Base URL for an off-site copy of each daily snapshot. Each file is sent with an HTTP PUT to `<URL>/<file name>` |
 | `BACKUP_UPLOAD_TOKEN` | no | Sent as a bearer token with each off-site PUT |
 | `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET` | no | Off-site copies to S3 or S3-compatible storage (AWS, Backblaze B2, Cloudflare R2, MinIO). Requests are signed with AWS Signature V4 |
@@ -138,7 +143,10 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 
 ## Limitations
 
-- Thumbnails come from Telegram's own thumbnails, or from the photo itself. Videos get a duration badge, not a frame chosen at a timestamp. Telegram does not let a bot download files over 20 MB, so frames are not extracted from full videos.
+- Thumbnails come from Telegram's own thumbnails, or are rendered from the file (a video frame, a song's cover art, a PDF's first page). The Bot API stops at 20 MB, so larger files get a rendered preview only when `API_ID` and `API_HASH` are set.
+- Mini App uploads are limited to 50 MB per file. Send larger files in the chat.
+- The Mini App's Trash view lists the 500 most recently deleted files.
+- The Mini App signs you in for one hour. After that, reopen it from the bot.
 - Files without a thumbnail show a text placeholder card.
 - Records stored before this version have no thumbnails, durations or sizes until you run `/backfill`.
 
@@ -149,14 +157,33 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
+Browser tests for the Mini App (Linux, Chromium, fake data):
+
+```bash
+cd tests/frontend
+npm ci
+for t in *.js; do node "$t" || exit 1; done
+```
+
 The tests cover path handling, the store (folders, trash, share tokens, search, size history), JSON migration, thumbnail and disk report rendering, and the bot's callback flows. The callback tests use a fake bot, so they do not talk to Telegram. Live behaviour (uploads, thumbnails from real messages, flood limits when sending many cards) still needs a manual check on a real archive.
 
 ## Mini App
 
-Tabs: Home, Files, Recent, Saved, More. Upload (up to 50 MB per file), share links,
-favourites, pinned folders, bulk copy and rename, duplicate cleaner, Trash and storage views.
-No new environment variables or database migrations.
+Set `PORT` and `PUBLIC_URL`, then open **Drive** from the menu button in your chat with the bot. Only the owner can sign in.
+
+| Tab | What is there |
+|---|---|
+| Home | Storage ring, Upload, New folder, pinned and recently used folders, recent files |
+| Files | Folders and files, search with filters, type chips, sorting, multi-select, folder actions |
+| Recent | Stored files by day, opened files, and the upload history |
+| Saved | Favourites and pinned folders |
+| Settings | Trash, shared links, duplicate cleaner, timeline, storage analytics, backups and preferences |
+
+- **Files.** Preview photos, play audio and video, read PDFs, rename, tag, add notes, move, copy, share and trash.
+- **Storage analytics.** Tap a folder to drill into it; Back goes up one level. **Show in Files** opens that folder.
+- **Timeline.** Pick today, this week or a month. The files open in the same screen.
+- **Settings.** Theme, accent colour, small, medium or large text, grid or list, high contrast, reduced motion, start screen, default sort, thumbnails, haptics, confirm before Trash, play next track, and clearing search and download history. Preferences are stored on the device.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled Inter font and PDF.js keep their own licenses.
+MIT, see [LICENSE](LICENSE). Bundled third-party files keep their own licenses: the Inter font (SIL OFL 1.1, see [fonts/OFL-Inter.txt](fonts/OFL-Inter.txt)), DejaVu Sans Mono in `fonts/code.woff2` (Bitstream Vera license) and PDF.js (Apache 2.0).

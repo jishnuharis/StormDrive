@@ -87,8 +87,8 @@ await p.goto("http://localhost:8772/");await wait(900);
 
 // ---- tabs
 await go("tabs: switch through all five",async()=>{
-  for(const t of ["Files","Recent","Saved","More","Home"]){await clickText("[data-tab]",t);await wait(450);
-    check(`tab ${t} selected`,await ev(t=>document.querySelector(`#tabs button[data-tab=${t.toLowerCase()}]`).classList.contains("on"),t));}
+  for(const t of ["Files","Recent","Saved","Settings","Home"]){await clickText("[data-tab]",t);await wait(450);
+    check(`tab ${t} selected`,await ev(t=>document.querySelector(`#tabs button[data-tab=${t==="Settings"?"more":t.toLowerCase()}]`).classList.contains("on"),t));}
   await shot("T01_home");
 });
 // ---- home
@@ -99,7 +99,7 @@ await go("home: greeting, donut, actions",async()=>{
   check("home New folder opens the folder panel",await visible("#sheet"));
   await closeAll();
   await clickSel(".brand .icon-btn");await wait(450);
-  check("gear opens More",await ev(()=>document.querySelector("#tabs button[data-tab=more]").classList.contains("on")));
+  check("gear opens Settings",await ev(()=>document.querySelector("#tabs button[data-tab=more]").classList.contains("on")));
 });
 // ---- files
 await go("files: chips, search, sort, select, upload",async()=>{
@@ -119,12 +119,12 @@ await go("files: chips, search, sort, select, upload",async()=>{
   check("upload button opens the file picker (no error)",true);
   await shot("F02_files");
 });
-await go("files: toolbar refresh, pin, share, more",async()=>{
-  await clickSel(".toolbar button[aria-label=Refresh]");await wait(400);
-  check("share icon is off in Root",await ev(()=>document.querySelector('.toolbar button[aria-label="Share folder"]').disabled));
-  check("pin icon is off in Root",await ev(()=>document.querySelector('.toolbar button[aria-label="Pin folder"]').disabled));
-  await real(".toolbar button[aria-label=\"More folder options\"]");await wait(400);
-  check("toolbar more opens folder options and keeps them open",await visible("#folder-tools"));
+await go("files: folder menu: refresh, pin, share",async()=>{
+  await clickSel("#refresh-btn");await wait(400);
+  check("share icon is off in Root",await ev(()=>document.querySelector("#share-folder-btn").disabled));
+  check("pin icon is off in Root",await ev(()=>document.querySelector("#pin-btn").disabled));
+  await real("#tools-btn");await wait(400);
+  check("dots button opens folder options and keeps them open",await visible("#folder-tools"));
   await shot("F03_folder_options");
   await ev(()=>document.body.dispatchEvent(new Event("keydown")));
   await ev(()=>document.querySelector("#tools-btn").click());await wait(300);
@@ -181,7 +181,7 @@ await go("folders: open, options, create with colour and icon",async()=>{
   await clickText("[data-tab]","Files");await wait(400);
   await ev(()=>{const t=[...document.querySelectorAll(".folder")].find(x=>x.textContent.includes("Notes"));t&&t.click();});await wait(600);
   check("folder opens (crumb shows Notes)",await ev(()=>document.querySelector("#crumb")?.textContent.includes("Notes")));
-  await clickSel(".toolbar button[aria-label=\"More folder options\"]");await wait(400);
+  await clickSel("#tools-btn");await wait(400);
   await clickText("#folder-tools button","Folder options");await wait(300);
   await clickSel("#folder-btn");await wait(400);
   check("folder panel opens",await visible("#sheet"));
@@ -207,24 +207,43 @@ await go("saved: Favourites and Pinned",async()=>{
   check("Pinned view shows folders",await ev(()=>document.querySelector("#view")?.textContent.includes("Pinned folders")));
   await clickText(".segment button","Favourites");await wait(400);
 });
+await go("storage: drill into a folder and back",async()=>{
+  await closeAll();await clickText("[data-tab]","Settings");await wait(400);
+  await clickText(".menu button","Storage analytics");await wait(500);
+  await clickText("#screen .menu button","Notes");await wait(500);
+  check("storage opens the subfolder in place",await visible("#screen"));
+  await clickSel("#screen-back");await wait(500);
+  check("back stays in storage",await visible("#screen"));
+  await clickSel("#screen-back");await wait(300);
+  check("back from the top closes storage",!(await visible("#screen")));
+});
+await go("timeline: stays in its own screen",async()=>{
+  await clickText(".menu button","Timeline");await wait(400);
+  await clickText("#screen .menu button","Today");await wait(500);
+  check("period files show in the screen",await ev(()=>!!document.querySelector("#screen .file")));
+  await clickSel("#screen-back");await wait(400);
+  check("back returns to the periods",await ev(()=>document.querySelector("#screen-title").textContent==="Timeline"));
+  await closeAll();
+});
+
 // ---- more screen: every menu item
 const menuItems=["Trash","Shared links","Duplicate cleaner","All folders","Timeline","Storage analytics","Largest folders","Recently opened","Download history","Backup status"];
 await go("more: menu items open their panels",async()=>{
-  await clickText("[data-tab]","More");await wait(500);
+  await clickText("[data-tab]","Settings");await wait(500);
   for(const item of menuItems){
     await clickText(".menu button",item);await wait(550);
     const open=await ev(()=>{const s=document.querySelector("#screen");const k=document.querySelector("#sheet");return (!s.hidden)||(!k.hidden)});
     check(`more > ${item} opens`,open);
     await shot("M_"+item.replace(/\W+/g,"_"));
     await closeAll();
-    await clickText("[data-tab]","More");await wait(350);
+    await clickText("[data-tab]","Settings");await wait(350);
   }
 });
 await go("more: appearance controls",async()=>{
-  await clickText("[data-tab]","More");await wait(500);
+  await clickText("[data-tab]","Settings");await wait(500);
   for(const t of ["Light","Dark","Auto"]){await clickText(".segment button",t);await wait(400);
     check(`theme ${t} applied`,await ev(t=>document.documentElement.dataset.theme===({Light:"light",Dark:"dark",Auto:"system"})[t],t));}
-  for(const label of ["Grid layout","Haptics","Large text","High contrast","Reduce motion"]){
+  for(const label of ["Grid layout","Haptics","Show thumbnails","High contrast","Reduce motion"]){
     const before=await ev(l=>[...document.querySelectorAll(".setting")].find(x=>x.textContent.includes(l)).getAttribute("aria-checked"),label);
     await ev(l=>[...document.querySelectorAll(".setting")].find(x=>x.textContent.includes(l)).click(),label);await wait(400);
     const after=await ev(l=>[...document.querySelectorAll(".setting")].find(x=>x.textContent.includes(l)).getAttribute("aria-checked"),label);
@@ -238,18 +257,18 @@ await go("more: appearance controls",async()=>{
   await shot("M_appearance");
 });
 await go("more: shares and history screens",async()=>{
-  await clickText("[data-tab]","More");await wait(500);
+  await clickText("[data-tab]","Settings");await wait(500);
   await clickText(".menu button","Shared links");await wait(500);
   check("shares list shows a copy button",await ev(()=>[...document.querySelectorAll("#screen button")].some(b=>b.textContent==="Copy link")));
   await closeAll();
 });
 await go("trash: restore and delete icons",async()=>{
-  await clickText("[data-tab]","More");await wait(500);await clickText(".menu button","Trash");await wait(500);
+  await clickText("[data-tab]","Settings");await wait(500);await clickText(".menu button","Trash");await wait(500);
   check("trash shows icon actions",await ev(()=>document.querySelectorAll("#screen .icon-action").length>0));
   await closeAll();
 });
 await go("backup: run backup",async()=>{
-  await clickText("[data-tab]","More");await wait(500);await clickText(".menu button","Backup status");await wait(500);
+  await clickText("[data-tab]","Settings");await wait(500);await clickText(".menu button","Backup status");await wait(500);
   await clickText(".actions button","Run backup");await wait(600);
   check("run backup finishes",await visible("#screen"));
   await shot("M_backup_run");

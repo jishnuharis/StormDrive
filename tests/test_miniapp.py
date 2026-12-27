@@ -979,3 +979,20 @@ def test_upload_log_keeps_the_newest_rows(bot_env):
         store.log_upload(f"f{i}.txt", "Root", 1, "stored", None, i)
     rows = store.upload_log(600)
     assert len(rows) == 500 and rows[0]["name"] == "f504.txt" and rows[-1]["name"] == "f5.txt"
+
+
+def test_timeline_files_honour_every_sort_order(bot_env):
+    async def scenario(client):
+        out = {}
+        for sort in ("newest", "oldest", "alpha", "size"):
+            res = await client.get(f"/api/timeline/files?key=m:2026-12&sort={sort}", headers=SIGNED)
+            out[sort] = (await res.json())["files"]
+        return out
+
+    lists = _session(bot_env, scenario)
+    names = [f["name"].lower() for f in lists["alpha"]]
+    assert names == sorted(names)
+    sizes = [f["size"] or 0 for f in lists["size"]]
+    assert sizes == sorted(sizes, reverse=True)
+    stamps = [f["stored_at"] for f in lists["oldest"]]
+    assert stamps == sorted(stamps)
