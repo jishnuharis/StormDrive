@@ -13,13 +13,15 @@ Security:
   and styles, and nothing is sent back with CORS, so other sites can't read it.
 - Requests are size-limited, file IDs are checked against the database, and a
   change may touch at most MAX_BATCH files.
-- Deleting only moves files to Trash, the same as the bot. Permanent deletion stays in the bot.
+- Deleting moves files to Trash; only files already in Trash can be deleted for good.
 
 Files are opened the same way as share links: the page asks the bot for a
 short-lived link, and the bot sends the file when it is opened.
 """
 
 from __future__ import annotations
+
+from collections import Counter
 
 import asyncio
 import hashlib
@@ -56,6 +58,8 @@ STATIC = {
     "/": ("miniapp_page.html", "text/html; charset=utf-8"),
     "/app.js": ("miniapp_app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
+    "/pdf.min.mjs": ("pdf.min.mjs", "text/javascript; charset=utf-8"),
+    "/pdf.worker.min.mjs": ("pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
 }
 INIT_DATA_MAX_AGE = 60 * 60  # seconds: reopen the drive from the bot after an hour
 LINK_HOURS = 1
@@ -70,7 +74,7 @@ MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
 MAX_UPLOAD = 50 * 1000 * 1000  # the Bot API's limit for files a bot sends
 SHARE_HOURS = (1, 24, 168)
-SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type")
+SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type", "modified")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
 PAGE_SIZE = 60
 PAGE_MAX = 200
@@ -138,6 +142,7 @@ def _file_json(rec: dict) -> dict:
         "type": effective_type(rec),
         "size": rec.get("file_size"),
         "stored_at": rec.get("stored_at"),
+        "modified_at": rec.get("modified_at") or rec.get("stored_at"),
         "tags": [t for t in (rec.get("tags") or "").split(",") if t],
         "favourite": bool(rec.get("favourite")),
     }
@@ -163,6 +168,10 @@ def _smallest_first(files: list[dict]) -> list[dict]:
 def _by_type(files: list[dict]) -> list[dict]:
     """Grouped by file type, then A to Z."""
     return sorted(files, key=lambda f: (f["type"], f["name"].lower()))
+
+
+def _last_changed(files: list[dict]) -> list[dict]:
+    return sorted(files, key=lambda f: str(f["modified_at"]), reverse=True)
 
 
 def _page_args(query) -> tuple[int, int, str]:
@@ -352,11 +361,15 @@ def build_web_app(bot, store: Store, username: str,
 
         days, low, high = min(number("days"), 36500), number("min"), number("max")
         fav, shared = args.get("fav") == "1", args.get("shared") == "1"
-        if not (q or fav or shared or days or low or high):
+        dup = args.get("dup") == "1"
+        if not (q or fav or shared or dup or days or low or high):
             return web.json_response({"files": [], "folders": [], "total": 0, "has_more": False})
         since = (datetime.now(IST) - timedelta(days=days)).isoformat() if days else None
         now = now_ist_iso()
         records = store.search(q, folder=scope, since=since)
+        if dup:  # same Telegram content stored more than once, anywhere in the drive
+            seen = Counter(r.get("file_unique_id") for r in store.all_files())
+            records = [r for r in records if r.get("file_unique_id") and seen[r["file_unique_id"]] > 1]
         if fav:
             records = [r for r in records if r.get("favourite")]
         if shared:
@@ -368,7 +381,7 @@ def build_web_app(bot, store: Store, username: str,
         # filter first, then cap, so filtered results are not lost beyond the cap
         matching = [f for f in map(_file_json, records) if _matches_filter(f["type"], chosen)][:SEARCH_LIMIT]
         folders = []
-        if q and not offset and chosen == "all" and not (fav or shared or days or low or high):
+        if q and not offset and chosen == "all" and not (fav or shared or dup or days or low or high):
             for p in sorted(store.all_folder_paths()):
                 name = p.rsplit("/", 1)[-1]
                 if p != "Root" and q.lower() in name.lower() and (not scope or p.startswith(scope + "/")):
@@ -382,6 +395,8 @@ def build_web_app(bot, store: Store, username: str,
             matching = _smallest_first(matching)
         elif sort == "type":
             matching = _by_type(matching)
+        elif sort == "modified":
+            matching = _last_changed(matching)
         elif sort == "oldest":
             matching.sort(key=lambda f: str(f.get("stored_at")))
         page = matching[offset:offset + limit]
@@ -704,6 +719,8 @@ def build_web_app(bot, store: Store, username: str,
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
         if request.query.get("sort") == "smallest":
             matching = _smallest_first(matching)
+        elif request.query.get("sort") == "modified":
+            matching = _last_changed(matching)
         elif request.query.get("sort") == "type":
             matching = _by_type(matching)
         page = matching[offset:offset + limit]

@@ -68,7 +68,7 @@ FILE_COLUMNS = (
     "message_id", "filename", "folder", "type", "stored_at", "file_size",
     "favourite", "share_token", "share_expires_at", "duration", "thumb_file_id",
     "card_file_id", "file_unique_id", "deleted_at", "trash_origin",
-    "tags", "note", "share_once", "send_file_id", "send_kind",
+    "tags", "note", "share_once", "send_file_id", "send_kind", "modified_at",
 )
 UPDATABLE_COLUMNS = set(FILE_COLUMNS) - {"message_id"}
 
@@ -98,9 +98,16 @@ class Store:
         # Databases made by older versions are missing the newer columns.
         have = {r["name"] for r in self._conn.execute("PRAGMA table_info(files)")}
         for column, kind in (("tags", "TEXT"), ("note", "TEXT"), ("share_once", "INTEGER"),
-                             ("send_file_id", "TEXT"), ("send_kind", "TEXT")):
+                             ("send_file_id", "TEXT"), ("send_kind", "TEXT"),
+                             ("modified_at", "TEXT")):
             if column not in have:
                 self._conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
+        # Stamp a change to what the user sees; runs for bot and Mini App edits alike.
+        self._conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS files_modified AFTER UPDATE OF filename, folder, type, tags, note"
+            " ON files BEGIN UPDATE files SET modified_at ="
+            " strftime('%Y-%m-%dT%H:%M:%S+05:30', 'now', '+330 minutes')"
+            " WHERE message_id = NEW.message_id; END")
         with self._tx() as c:
             self._ensure_folder_conn(c, ROOT)
 
@@ -368,6 +375,7 @@ class Store:
             "oldest": "stored_at ASC, message_id ASC",
             "alpha": "lower(filename) ASC, message_id ASC",
             "size": "COALESCE(file_size, 0) DESC, message_id DESC",
+            "modified": "COALESCE(modified_at, stored_at) DESC, message_id DESC",
         }.get(sort)
         if order is None:
             raise ValueError(f"Unknown sort order: {sort}")

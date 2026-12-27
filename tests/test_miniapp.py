@@ -754,3 +754,15 @@ def test_trashed_file_can_be_deleted_for_good(bot_env):
     live, gone, listing, status = _session(bot_env, scenario)
     assert live == 409 and gone[1]["deleted"] == 1
     assert listing["files"] == [] and status == 200
+
+
+def test_sort_by_last_change_and_duplicate_search(bot_env):
+    async def scenario(client):
+        await _json_post(client, "/api/note", {"id": 1, "note": "edited"})
+        listing = await (await client.get("/api/folder?path=Root&sort=modified", headers=SIGNED)).json()
+        dups = await client.get("/api/search?dup=1", headers=SIGNED)
+        script = await client.get("/pdf.min.mjs")
+        return listing, dups.status, script.status
+
+    listing, dups, script = _session(bot_env, scenario)
+    assert listing["files"][0]["id"] == 1 and dups == 200 and script == 200

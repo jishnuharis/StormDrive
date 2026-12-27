@@ -327,7 +327,7 @@
   function searchUrl(q) {
     const extra = new URLSearchParams();
     if (adv.here && state.path !== "Root") extra.set("folder", state.path);
-    ["fav", "shared", "days", "min", "max"].forEach((k) => { if (adv[k]) extra.set(k, adv[k]); });
+    ["fav", "shared", "dup", "days", "min", "max"].forEach((k) => { if (adv[k]) extra.set(k, adv[k]); });
     return `/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${extra}`;
   }
 
@@ -349,7 +349,7 @@
       return { key, get: () => sel.value, el: h("div", { className: "field" }, sel) };
     };
     const fields = [check("here", "Only this folder and its subfolders"), check("fav", "Favourites"),
-      check("shared", "Shared"),
+      check("shared", "Shared"), check("dup", "Duplicates only"),
       choose("days", "Added", [["", "Added any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["365", "Last year"]]),
       choose("min", "Minimum size", [["", "No minimum size"], ["1000000", "At least 1 MB"], ["10000000", "At least 10 MB"]]),
       choose("max", "Maximum size", [["", "No maximum size"], ["1000000", "Up to 1 MB"], ["10000000", "Up to 10 MB"]])];
@@ -494,7 +494,8 @@
           f.type === "photo" || f.type === "image" ? tile("photo", "Preview", () => showPreview(id)) : null,
           playable ? tile("play", "Play", () => playVideo(id, f.type === "video" ? "video" : "audio")) : null,
           tile("share", "Share", () => openShareSheet({ id })),
-          tile("download", /\.pdf$/i.test(f.name) ? "View PDF" : "Download", () => download(id)),
+          /\.pdf$/i.test(f.name) ? tile("document", "View", () => showPdf(id, f.name)) : null,
+          tile("download", "Download", () => download(id)),
           favBtn),
         h("div", { className: "menu" },
           row("Rename", "", h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } }))),
@@ -1110,6 +1111,45 @@
     });
   }
 
+  // PDF.js is loaded only when a PDF is first opened.
+  async function showPdf(id, name) {
+    try {
+      setStatus("Opening PDF...");
+      const { url } = await postJson("/api/stream-token", { id, download: true });
+      const res = await fetch(url);
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Could not open this PDF.");
+      const lib = await import("/pdf.min.mjs");
+      lib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+      const doc = await lib.getDocument({ data: await res.arrayBuffer(), isEvalSupported: false }).promise;
+      const canvas = h("canvas", { className: "pdf-page" });
+      const label = h("span", {});
+      let page = 1, zoom = 1, task = null;
+      const draw = async () => {
+        task?.cancel();
+        const sheet = await doc.getPage(page);
+        const fit = canvas.parentNode.clientWidth / sheet.getViewport({ scale: 1 }).width;
+        const view = sheet.getViewport({ scale: fit * zoom * (window.devicePixelRatio || 1) });
+        canvas.width = view.width;
+        canvas.height = view.height;
+        canvas.style.width = `${zoom * 100}%`;
+        label.textContent = `${page} / ${doc.numPages}`;
+        task = sheet.render({ canvasContext: canvas.getContext("2d"), viewport: view });
+        await task.promise.catch(() => {}); // a newer draw cancels this one
+      };
+      const button = (text, aria, run) => h("button", { text, "aria-label": aria, on: { click: () => { run(); draw(); } } });
+      openSheet(name, [h("div", { className: "pdf-stage" }, canvas),
+        h("div", { className: "pager" },
+          button("‹", "Previous page", () => { page = Math.max(1, page - 1); }), label,
+          button("›", "Next page", () => { page = Math.min(doc.numPages, page + 1); }),
+          button("−", "Zoom out", () => { zoom = Math.max(1, zoom - 0.5); }),
+          button("Fit", "Fit width", () => { zoom = 1; }),
+          button("+", "Zoom in", () => { zoom = Math.min(3, zoom + 0.5); })),
+        h("button", { text: "Download", on: { click: () => download(id) } })]);
+      setStatus("");
+      await draw();
+    } catch (e) { showError(e); }
+  }
+
   async function openActivity(kind) {
     try {
       const data = await (await api("/api/activity")).json();
@@ -1186,6 +1226,7 @@
     newest: (a, b) => String(b.stored_at).localeCompare(String(a.stored_at)),
     oldest: (a, b) => String(a.stored_at).localeCompare(String(b.stored_at)),
     name: (a, b) => a.name.localeCompare(b.name),
+    modified: (a, b) => String(b.modified_at).localeCompare(String(a.modified_at)),
     type: (a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name),
     largest: (a, b) => (b.size || 0) - (a.size || 0),
     smallest: (a, b) => (a.size || Infinity) - (b.size || Infinity),
@@ -1194,7 +1235,7 @@
   function listTools(view) {
     const q = h("input", { type: "search", placeholder: "Search this list" });
     const type = h("select", {}, ...["all", "photo", "video", "document", "audio"].map((v) => h("option", { value: v, text: v })));
-    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
+    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
     const cardsNow = [...view.querySelectorAll(".file")];
     const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
     const apply = () => cardsNow.forEach((c) => {
