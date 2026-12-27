@@ -259,6 +259,7 @@
     if (!$("sheet").hidden) closeSheet();
     stopMedia();
     $("screen-title").textContent = title;
+    document.title = `${title} · StormDrive`;
     $("screen-body").replaceChildren(...children);
     $("screen").hidden = false;
     document.body.classList.add("screen-open");
@@ -272,6 +273,8 @@
     $("screen").hidden = true;
     $("screen-body").replaceChildren();
     document.body.classList.remove("screen-open");
+    const tab = state.tab || "home";
+    document.title = tab === "home" ? "StormDrive" : `${tab[0].toUpperCase() + tab.slice(1)} · StormDrive`;
     syncBack();
   }
 
@@ -679,8 +682,25 @@
       const next = at < 0 ? undefined : previewIds[at + 1];
       let start = null;
       let swiped = false;
-      img.addEventListener("pointerdown", (e) => { start = [e.clientX, e.clientY]; swiped = false; });
+      let pan = [0, 0];
+      img.addEventListener("pointerdown", (e) => {
+        start = [e.clientX, e.clientY]; swiped = false;
+        if (img.classList.contains("zoom")) img.setPointerCapture(e.pointerId);
+      });
+      img.addEventListener("pointermove", (e) => {
+        if (!start || !e.buttons || !img.classList.contains("zoom")) return;
+        const dx = e.clientX - start[0], dy = e.clientY - start[1];
+        if (Math.abs(dx) + Math.abs(dy) > 4) swiped = true;  // a drag is not a tap
+        const limit = (d, size) => Math.max(-size * 0.75, Math.min(size * 0.75, d));
+        img.classList.add("dragging");
+        img.style.transform = `translate(${limit(pan[0] + dx, img.offsetWidth)}px, ${limit(pan[1] + dy, img.offsetHeight)}px) scale(2.5)`;
+      });
       img.addEventListener("pointerup", (e) => {
+        img.classList.remove("dragging");
+        if (start && img.classList.contains("zoom") && swiped) {
+          const at = new DOMMatrix(getComputedStyle(img).transform);
+          pan = [at.m41, at.m42];
+        }
         if (!start || img.classList.contains("zoom")) return;
         const dx = e.clientX - start[0];
         if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(e.clientY - start[1])) return;
@@ -688,7 +708,12 @@
         const to = dx < 0 ? next : prev;
         if (to !== undefined) showPreview(to);
       });
-      img.addEventListener("click", () => { if (!swiped) img.classList.toggle("zoom"); });
+      img.addEventListener("click", () => {
+        if (swiped) return;
+        pan = [0, 0];
+        img.style.transform = "";
+        img.classList.toggle("zoom");
+      });
       const at2 = previewIds.indexOf(id);
       const bar = (glyph, label, to, run) => {
         const node = h("button", { className: "viewer-btn", "aria-label": label, on: { click: run || (() => showPreview(to)) } },
@@ -961,7 +986,7 @@
   }
 
   async function deleteForever(files) {
-    const what = files.length === 1 ? `"${files[0].name}"` : `${files.length} files`;
+    const what = files.length === 1 ? `“${files[0].name}”` : `${files.length} files`;
     if (!(await confirmBox(`Delete ${what.slice(0, 150)} for good? This cannot be undone.`))) return;
     let left = 0;
     try {
@@ -981,7 +1006,9 @@
       const data = await res.json();
       const rows = data.files.length
         ? data.files.map((f) => h("div", { className: "listrow" },
-            h("div", { className: "label", text: `${f.name} (${f.folder.split("/").join(" › ")}) · ${fmtSize(f.size) || "size unknown"} · deleted ${String(f.deleted_at || "").slice(0, 10)}${daysLeft(f.deleted_at)}` }),
+            h("div", { className: "label" }, h("div", { className: "one", text: f.name }),
+              h("small", { className: "one hint", text: `${fmtSize(f.size) || "size unknown"}${daysLeft(f.deleted_at)}` }),
+              h("small", { className: "one hint", text: f.folder.split("/").join(" › ") })),
             h("button", { text: "Restore", on: { click: async () => {
               try {
                 await postJson("/api/restore", { ids: [f.id] });
@@ -1337,7 +1364,7 @@
     while ((item = queue.find((u) => u.state === "waiting"))) await sendFile(item);
     pumping = false;
     tg.disableClosingConfirmation?.();
-    setStatus("Upload finished. Open Uploads to check for failures.");
+    setStatus("Upload finished.");
     reload();
   }
 
@@ -1422,13 +1449,34 @@
     if (/^#[0-9a-f]{6}$/i.test(stored || "")) return stored.toLowerCase();
     return OLD_ACCENTS[stored] || DEFAULT_ACCENT;  // values saved by the earlier four-option setting
   }
+  const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const luminance = (hex) => channels(hex).map((v) => v / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const mix = (a, b, t) => "#" + channels(a)
+    .map((v, i) => Math.round(v + (channels(b)[i] - v) * t).toString(16).padStart(2, "0")).join("");
   function applyAccent(stored) {
     const hex = accentValue(stored);
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     const style = document.documentElement.style;
     style.setProperty("--accent", hex);
-    style.setProperty("--ink", brightness > 0.6 ? "#0b0d10" : "#ffffff");  // text that sits on the accent
+    // Text on the accent: whichever of dark or white contrasts more.
+    style.setProperty("--ink", contrast(hex, "#0b0d10") >= contrast(hex, "#ffffff") ? "#0b0d10" : "#ffffff");
+    // Accent used as text: blended towards the theme's text colour until it reads on a card.
+    const paint = (name) => {
+      const probe = h("i", { style: `color:var(${name})` });
+      document.body.append(probe);
+      const rgb = getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number);
+      probe.remove();
+      return "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+    };
+    const card = paint("--card"), fg = paint("--fg");
+    let text = hex;
+    for (let k = 1; k <= 10 && contrast(text, card) < 4.5; k++) text = mix(hex, fg, k / 10);
+    style.setProperty("--accent-text", text);
   }
   function setAccent(hex) {
     pref("accent", accentValue(hex));
@@ -1461,8 +1509,10 @@
   const UPLOAD_STATUS = { stored: "Stored", duplicate: "Duplicate", failed: "Failed" };
   const uploadRow = (u) => h("div", { className: "field upload-row" },
     h("div", { className: "label" },
-      h("span", { text: `${u.name} · ${(u.folder || "Root").replace(/^Root\/?/, "") || "Root"} · ${fmtSize(u.size) || "0 B"}` }),
-      h("span", { className: "hint", text: `${UPLOAD_STATUS[u.status] || u.status} · ${new Date(u.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${u.note ? ` · ${u.note}` : ""}` })));
+      h("span", { className: "one", text: u.name }),
+      h("span", { className: "one hint", text: `${(u.folder || "Root").replace(/^Root\/?/, "") || "Root"} · ${fmtSize(u.size) || "0 B"}` }),
+      h("span", { className: "hint", text: `${UPLOAD_STATUS[u.status] || u.status} · ${new Date(u.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` }),
+      u.note ? h("span", { className: "hint", text: u.note }) : ""));
   const recentSwitch = () => h("div", { className: "segment wide" },
     ...[["all", "All"], ["accessed", "Accessed"], ["uploads", "Uploads"]].map(([v, text]) => h("button", {
       text, className: recentView === v ? "on" : "", "aria-pressed": String(recentView === v),
@@ -1501,7 +1551,8 @@
   }
   function openDownloads() {
     const rows = downloadLog().map((d) => h("div", { className: "listrow" },
-      h("div", { className: "label", text: `${d.name} · ${new Date(d.at).toLocaleString()}` }),
+      h("div", { className: "label" }, h("div", { className: "one", text: d.name }),
+        h("small", { className: "one hint", text: new Date(d.at).toLocaleString() })),
       h("button", { text: "Download again", on: { click: () => download(d.id) } })));
     if (rows.length) rows.push(h("button", { text: "Clear history", on: { click: () => {
       try { localStorage.removeItem("downloads"); } catch (e) { /* nothing to clear */ }
@@ -1588,6 +1639,9 @@
   async function showTab(tab) {
     if (tab !== state.tab) { endSelecting(); refreshCards(); }
     state.tab = tab;
+    const title = tab[0].toUpperCase() + tab.slice(1);
+    document.title = tab === "home" ? "StormDrive" : `${title} · StormDrive`;
+    const pageTitle = () => h("h2", { className: "page-title", text: title });
     const files = tab === "files";
     document.querySelector("header").hidden = !files;
     $("files-main").hidden = !files;
@@ -1596,7 +1650,7 @@
     syncBack();
     if (files) return;
     const view = $("view");
-    if (tab === "more") return view.replaceChildren(...moreView());
+    if (tab === "more") return view.replaceChildren(pageTitle(), ...moreView());
     if (!view.children.length) view.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { className: "skeleton" })));
     try {
       const data = await (await api("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""))).json();
@@ -1655,7 +1709,7 @@
         if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
       }
       view.replaceChildren(...out);
-      if (tab !== "home") view.prepend(listTools(view));
+      if (tab !== "home") view.prepend(pageTitle(), listTools(view));
     } catch (e) {
       const offline = !navigator.onLine || /fetch|network/i.test(e.message || "");
       view.replaceChildren(offline
@@ -1747,7 +1801,7 @@
           applyPrefs(); showTab("more");
         })], "menu"),
       h("div", { className: "menu" }, menuRow("info", "About StormDrive", () => setStatus("StormDrive keeps your files in your Telegram archive group."))),
-      h("div", { className: "info", text: "Backups and restore are managed from the bot chat." }),
+      h("div", { className: "info", text: "Back up and restore in the bot chat." }),
     ];
   }
 
@@ -1784,7 +1838,7 @@
       const total = h("div", { className: "info" });
       const count = () => {
         const chosen = boxes.filter(([b]) => b.checked);
-        total.textContent = `${groups.length} group(s). ${chosen.length} ticked, ${fmtSize(chosen.reduce((n, [, f]) => n + (f.size || 0), 0)) || "0 B"} of known size.`;
+        total.textContent = `${chosen.length} ticked · ${fmtSize(chosen.reduce((n, [, f]) => n + (f.size || 0), 0)) || "0 B"}`;
       };
       const keep = (newest) => () => {
         groups.forEach((g) => {
@@ -1795,7 +1849,7 @@
       };
       boxes.forEach(([b]) => b.addEventListener("change", count));
       count();
-      openScreen("Duplicate cleaner", rows.length ? [h("p", { className: "info", text: "Ticked copies go to Trash. Untick at least one copy of each file." }), total,
+      openScreen("Duplicate cleaner", rows.length ? [h("p", { className: "info", text: "Ticked copies go to Trash. Keep one." }), total,
         h("div", { className: "actions" }, button("Keep original", keep(false)), button("Keep newest", keep(true))),
         ...rows, h("button", { className: "primary", text: "Remove duplicates", on: { click: clean } })]
         : [emptyState("No duplicates found", "Every file in your drive is unique.")]);

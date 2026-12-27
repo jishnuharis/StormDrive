@@ -21,6 +21,7 @@ short-lived link, and the bot sends the file when it is opened.
 
 from __future__ import annotations
 
+import html
 import os
 from aiohttp import web
 from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
@@ -88,8 +89,12 @@ def build_web_app(bot, store: Store, username: str,
 
     async def static(request):
         name, ctype = STATIC[request.path]
-        return web.Response(body=(HERE / name).read_bytes(), content_type=ctype.split(";")[0],
-                            charset="utf-8")
+        body = (HERE / name).read_bytes()
+        if name.endswith(".html"):  # link previews need a full address for the picture
+            public = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+            body = body.replace(b"__PUBLIC_URL__", html.escape(public).encode())
+        return web.Response(body=body, content_type=ctype.split(";")[0],
+                            charset="utf-8" if ctype.startswith("text/") else None)
 
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:

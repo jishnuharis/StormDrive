@@ -26,6 +26,8 @@ STATIC = {
     "/": ("miniapp_page.html", "text/html; charset=utf-8"),
     "/app.js": ("miniapp_app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
+    "/preview.png": ("preview.png", "image/png"),
+    "/fonts/code.woff2": ("fonts/code.woff2", "font/woff2"),
     "/pdf.min.mjs": ("pdf.min.mjs", "text/javascript; charset=utf-8"),
     "/pdf.worker.min.mjs": ("pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
     # Inter, bundled so the page needs no third-party font host (the CSP allows only 'self').

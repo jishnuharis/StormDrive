@@ -4,13 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>StormDrive</title>
+<meta name="description" content="Your files, stored in your own Telegram archive.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="StormDrive">
+<meta property="og:description" content="Your files, stored in your own Telegram archive.">
+<meta property="og:image" content="__PUBLIC_URL__/preview.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/app.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <header>
   <div class="row bar-top">
-    <input id="q" type="search" placeholder="Search names, tags, notes">
+    <input id="q" type="search" placeholder="Search files" aria-label="Search names, tags and notes">
     <button id="filters-btn" aria-label="Filters">☰</button>
     <button id="tools-btn" aria-label="Sort and folder actions" aria-expanded="false">⋮</button>
   </div>
@@ -39,6 +45,7 @@
 </header>
 <main id="view" hidden></main>
 <main id="files-main">
+  <h2 class="page-title">Files</h2>
   <div id="chips" class="chips">
     <button data-filter="all" class="chip on">All</button>
     <button data-filter="photo" class="chip">Photos</button>
