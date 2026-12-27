@@ -310,7 +310,11 @@ def build_web_app(bot, store: Store, username: str,
         folders = []
         for name in store.list_subfolders(path):
             child = normalize_path(f"{path}/{name}")
-            folders.append({"name": name, "path": child, "count": store.tree_file_count(child)})
+            folders.append({"name": name, "path": child, "count": store.tree_file_count(child),
+                            "size": store.tree_size(child)})
+        folders.sort(key=lambda f: f["name"].lower())
+        if sort in ("size", "smallest"):
+            folders.sort(key=lambda f: f["size"], reverse=sort == "size")
         matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort == "smallest" else sort)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
         if sort == "smallest":
