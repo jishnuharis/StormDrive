@@ -251,8 +251,10 @@
       if (suppressClick) { suppressClick = false; return; }
       if (state.selecting) { togglePick(f.id); refreshCards(); return; }
       previewIds = [...card.parentNode.parentNode.querySelectorAll(".file[data-photo]")].map((c) => Number(c.dataset.id));
+      audioIds = [...card.parentNode.parentNode.querySelectorAll(".file[data-audio]")].map((c) => Number(c.dataset.id));
       openFilePanel(f.id);
     });
+    if (["audio", "music", "voice"].includes(f.type)) card.dataset.audio = "1";
     if (f.type === "photo" || f.type === "image") card.dataset.photo = "1";
     loadThumb(f.id, thumb);
     return card;
@@ -491,6 +493,8 @@
 
   let previewUrl = null;
   let viewSeq = 0;
+  let audioIds = [];
+  let shuffle = false;
   let viewStep = null;
   let previewIds = [];
   async function showPreview(id) {
@@ -560,7 +564,23 @@
           media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
         } catch (e) { note.textContent = e.message; }
       });
-      openSheet("Player", [media, note, h("div", { className: "actions" }, speed, loop,
+      const at = tag === "audio" ? audioIds.indexOf(id) : -1;
+      const go = (step) => {
+        const others = audioIds.filter((x) => x !== id);
+        const to = shuffle && step > 0 ? others[Math.floor(Math.random() * others.length)] : audioIds[at + step];
+        if (to !== undefined) playVideo(to, "audio").then(() => document.querySelector("#sheet audio")?.play().catch(() => {}));
+      };
+      let playlist = null;
+      if (at >= 0 && audioIds.length > 1) {
+        const mix = h("button", { text: shuffle ? "Shuffle on" : "Shuffle off", on: { click: () => {
+          shuffle = !shuffle;
+          mix.textContent = shuffle ? "Shuffle on" : "Shuffle off";
+        } } });
+        playlist = h("div", { className: "actions" }, h("button", { text: "Previous", on: { click: () => go(-1) } }),
+          h("button", { text: "Next", on: { click: () => go(1) } }), mix);
+        media.addEventListener("ended", () => go(1));
+      }
+      openSheet("Player", [media, note, ...(playlist ? [playlist] : []), h("div", { className: "actions" }, speed, loop,
         h("button", { text: "Download", on: { click: () => download(id) } }),
         h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
     } catch (e) { if (seq === viewSeq) showError(e); }
@@ -972,7 +992,7 @@
   function applyPrefs() {
     document.documentElement.dataset.theme = pref("theme") || "system";
     document.documentElement.dataset.view = pref("view") || "list";
-    ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
+    ["text", "contrast", "motion", "accent"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab)));
   $("upload-btn").replaceChildren(icon("upload", 26));
@@ -1126,7 +1146,13 @@
         button("Text size: " + (pref("text") === "large" ? "large" : "normal"), toggle("text", "large", "default")),
         button("Contrast: " + (pref("contrast") === "high" ? "high" : "normal"), toggle("contrast", "high", "default")),
         button("Motion: " + (pref("motion") === "reduced" ? "reduced" : "system"), toggle("motion", "reduced", "default")),
+        button("Accent: " + (pref("accent") || "default"), () => {
+          const all = ["default", "blue", "orange", "pink"];
+          pref("accent", all[(all.indexOf(pref("accent") || "default") + 1) % all.length]);
+          applyPrefs(); showTab("more");
+        }),
         button("Reset preferences", () => {
+          pref("accent", "default"); pref("searches", "[]"); drawHistory();
           [["theme", "system"], ["view", "list"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); showTab("more");
@@ -1269,7 +1295,19 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(searchNow, 300);
   });
-  $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") { searchNow(); e.target.blur(); } });
+  const recent = () => { try { return JSON.parse(pref("searches")) || []; } catch (e) { return []; } };
+  const history = h("datalist", { id: "recent-searches" });
+  const drawHistory = () => history.replaceChildren(...recent().map((v) => h("option", { value: v })));
+  document.body.appendChild(history);
+  $("q").setAttribute("list", "recent-searches");
+  drawHistory();
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const q = e.target.value.trim();
+    if (q) { pref("searches", JSON.stringify([q, ...recent().filter((v) => v !== q)].slice(0, 6))); drawHistory(); }
+    searchNow();
+    e.target.blur();
+  });
   $("filters-btn").addEventListener("click", openFilters);
   document.querySelectorAll("#chips .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
