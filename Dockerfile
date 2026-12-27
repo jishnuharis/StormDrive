@@ -13,7 +13,8 @@ COPY requirements.lock ./
 RUN pip install -r requirements.lock
 COPY *.py miniapp_page.html miniapp_app.js miniapp_style.css pdf.min.mjs pdf.worker.min.mjs ./
 
+# /data is where the database and backups live. Railway does not accept VOLUME in a Dockerfile:
+# attach a Railway Volume at /data in the service settings instead.
 ENV DB_PATH=/data/stormdrive.sqlite
-VOLUME ["/data"]
 USER stormdrive
 CMD ["python", "main.py"]
