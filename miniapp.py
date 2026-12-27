@@ -818,7 +818,7 @@ def build_web_app(bot, store: Store, username: str,
                     return _bad(f"Telegram stopped after {done} of {len(ids)} copies.", 502)
                 store.add_file({
                     **rec, "message_id": sent.message_id, "folder": dest, "stored_at": now_ist_iso(),
-                    "favourite": False, "share_token": None, "share_expires": None, "share_once": 0})
+                    "favourite": False, "share_token": None, "share_expires_at": None, "share_once": 0})
         else:
             return _bad("Unknown action.")
         return web.json_response({"done": len(ids)})
@@ -843,7 +843,7 @@ def build_web_app(bot, store: Store, username: str,
 
     async def activity(_request):
         return web.json_response({
-            "opened": listing(store.recently_opened()), "ended": store.ended_shares(),
+            "opened": listing(store.recently_opened()), "ended": store.ended_shares(), "expired": store.expired_shares(),
             "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
 
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)

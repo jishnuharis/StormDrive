@@ -1,0 +1,1 @@
+{"private":true,"scripts":{"test":"node layout.js"},"devDependencies":{"puppeteer-core":"22.15.0","@sparticuz/chromium":"129.0.0"}}

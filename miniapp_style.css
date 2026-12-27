@@ -93,3 +93,16 @@ button:active { opacity: .7; }
 #tabs button.on { color: #fff; }
 :root[data-view="list"] .file { display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 0 10px; text-align: left; }
 :root[data-view="list"] .file .thumb { grid-row: span 2; width: 56px; }
+
+/* Toolbars wrap instead of widening the page */
+header .row, .bar, .actions, .field, .chips { flex-wrap: wrap; }
+header .gap-top button { flex: 1 1 auto; }
+header .gap-top .crumb { flex: 1; min-width: 0; }
+header .gap-top .crumb button, header .gap-top #up { flex: 0 0 auto; }
+.folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.folder, .file { min-width: 0; overflow-wrap: anywhere; }
+select, textarea, progress { max-width: 100%; }
+.field > div { min-width: 0; overflow-wrap: anywhere; }
+header { padding: 12px; }
+header .gap-top button { font-size: 14px; }

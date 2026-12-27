@@ -661,6 +661,15 @@ class Store:
         )
         return [dict(r) for r in rows]
 
+    def expired_shares(self) -> list[dict]:
+        now = now_ist_iso()
+        rows = self._query(
+            "SELECT filename AS label, share_expires_at AS at FROM files "
+            "WHERE share_token IS NOT NULL AND share_expires_at <= ? "
+            "UNION ALL SELECT path, expires_at FROM folder_shares WHERE expires_at <= ? "
+            "ORDER BY at DESC LIMIT 50", (now, now))
+        return [dict(r) for r in rows]
+
     def count_folder_shares(self) -> int:
         rows = self._query("SELECT COUNT(*) AS n FROM folder_shares WHERE expires_at > ?", (now_ist_iso(),))
         return rows[0]["n"]

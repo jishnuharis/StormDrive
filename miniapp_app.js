@@ -741,7 +741,7 @@
     try {
       const { url } = await postJson("/api/stream-token", { id, download: true });
       const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
-      if (!check.ok) throw new Error("This file is too large to download here. Open it in the chat.");
+      if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "Could not download. Open it in the chat.");
       window.Telegram.WebApp.openLink(location.origin + url);
     } catch (e) { showError(e); }
   }
@@ -753,9 +753,10 @@
       const rows = {
         opened: () => data.opened.map((f) => button(f.name, () => openFilePanel(f.id))),
         ended: () => data.ended.map((s) => info(`${s.label} · revoked, used or replaced ${s.at.slice(0, 10)}`)),
+        expired: () => data.expired.map((s) => info(`${s.label} · expired ${s.at.slice(0, 10)}`)),
         backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
       }[kind]();
-      const title = { opened: "Recently opened", ended: "Ended share links", backups: "Latest backups" }[kind];
+      const title = { opened: "Recently opened", ended: "Revoked share links", expired: "Expired share links", backups: "Latest backups" }[kind];
       openSheet(title, rows.length ? rows : [info("Nothing here yet.")]);
     } catch (e) { showError(e); }
   }
@@ -853,7 +854,7 @@
       ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
         button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
       ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")),
-        button("Ended share links", () => openActivity("ended")), button("Backup status", () => openActivity("backups"))], "actions"),
+        button("Revoked share links", () => openActivity("ended")), button("Expired share links", () => openActivity("expired")), button("Backup status", () => openActivity("backups"))], "actions"),
       ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
         button("Layout: " + (pref("view") || "grid"), toggle("view", "list", "grid")),
         button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on"))], "actions"),
@@ -976,10 +977,6 @@
   $("trash-btn").addEventListener("click", trashPicked);
   $("picker-close").addEventListener("click", () => { $("picker").hidden = true; });
   $("folder-btn").addEventListener("click", openFolderPanel);
-  $("trash-view-btn").addEventListener("click", openTrash);
-  $("shares-btn").addEventListener("click", openShares);
-  $("timeline-btn").addEventListener("click", openTimeline);
-  $("storage-btn").addEventListener("click", openStorage);
 
   applyPrefs();
   updateBar();

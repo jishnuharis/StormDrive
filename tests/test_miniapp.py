@@ -661,3 +661,11 @@ def test_revoked_links_are_listed(bot_env):
     store.record_open(811)
     assert store.ended_shares()[0]["label"] == "s.pdf"
     assert store.recently_opened()[0]["message_id"] == 811
+
+
+def test_expired_links_are_listed_and_copies_get_no_link(bot_env):
+    store = make_store(bot_env)
+    store.add_file({"message_id": 821, "filename": "old.txt", "folder": "Root", "type": "document"})
+    store.create_share(821, -1)
+    assert [s["label"] for s in store.expired_shares()] == ["old.txt"]
+    assert all(r["message_id"] != 821 for r in store.active_file_shares())
