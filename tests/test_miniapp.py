@@ -707,3 +707,20 @@ def test_folder_copy(bot_env):
     assert into_self == 409 and again == 409
     assert ok[1] == {"path": "Root/Backup/Work", "copied": 2}
     assert old[1]["trashed"] == 2 and new[1]["trashed"] == 2  # originals kept, copies recorded
+
+
+def test_search_filters_and_folders(bot_env):
+    async def scenario(client):
+        await _json_post(client, "/api/note", {"id": 1, "note": "zebra"})
+        await _json_post(client, "/api/favourite", {"id": 1, "on": True})
+
+        async def find(query):
+            return await (await client.get("/api/search?" + query, headers=SIGNED)).json()
+
+        return [await find(q) for q in ("q=zebra", "fav=1", "q=zebra&folder=Root/Nope",
+                                        "q=work", "q=zebra&min=1000000000", "q=")]
+
+    note, fav, elsewhere, folder, big, empty = _session(bot_env, scenario)
+    assert note["total"] == 1 and fav["total"] == 1 and elsewhere["total"] == 0
+    assert "Root/Work" in [f["path"] for f in folder["folders"]]
+    assert big["total"] == 0 and empty["total"] == 0

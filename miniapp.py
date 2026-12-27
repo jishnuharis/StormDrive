@@ -28,7 +28,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, quote
 
@@ -330,12 +330,42 @@ def build_web_app(bot, store: Store, username: str,
         return web.json_response({"folders": sorted(store.all_folder_paths())})
 
     async def search(request):
-        q = request.query.get("q", "").strip()[:MAX_QUERY]
-        offset, limit, chosen = _page_args(request.query)
-        if not q:
-            return web.json_response({"files": [], "total": 0, "has_more": False})
-        matching = [_file_json(r) for r in store.search(q)[:SEARCH_LIMIT]]
-        matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        args = request.query
+        q = args.get("q", "").strip()[:MAX_QUERY]
+        offset, limit, chosen = _page_args(args)
+        scope = _safe_path(args.get("folder")) if args.get("folder") else None
+        if args.get("folder") and scope is None:
+            return _bad("That folder does not exist.", 404)
+
+        def number(key):
+            try:
+                return max(0, min(int(args.get(key, "0")), 10**12))
+            except ValueError:
+                return 0
+
+        days, low, high = min(number("days"), 36500), number("min"), number("max")
+        fav, shared = args.get("fav") == "1", args.get("shared") == "1"
+        if not (q or fav or shared or days or low or high):
+            return web.json_response({"files": [], "folders": [], "total": 0, "has_more": False})
+        since = (datetime.now(IST) - timedelta(days=days)).isoformat() if days else None
+        now = now_ist_iso()
+        records = store.search(q, folder=scope, since=since)
+        if fav:
+            records = [r for r in records if r.get("favourite")]
+        if shared:
+            records = [r for r in records if r.get("share_token")
+                       and (not r.get("share_expires_at") or r["share_expires_at"] > now)]
+        if low or high:  # a file of unknown size cannot match a size filter
+            records = [r for r in records if r.get("file_size") is not None
+                       and r["file_size"] >= low and (not high or r["file_size"] <= high)]
+        # filter first, then cap, so filtered results are not lost beyond the cap
+        matching = [f for f in map(_file_json, records) if _matches_filter(f["type"], chosen)][:SEARCH_LIMIT]
+        folders = []
+        if q and not offset and chosen == "all" and not (fav or shared or days or low or high):
+            for p in sorted(store.all_folder_paths()):
+                name = p.rsplit("/", 1)[-1]
+                if p != "Root" and q.lower() in name.lower() and (not scope or p.startswith(scope + "/")):
+                    folders.append({"name": name, "path": p, "count": store.tree_file_count(p)})
         sort = request.query.get("sort")
         if sort == "alpha":
             matching.sort(key=lambda f: f["name"].lower())
@@ -346,7 +376,7 @@ def build_web_app(bot, store: Store, username: str,
         elif sort == "oldest":
             matching.sort(key=lambda f: str(f.get("stored_at")))
         page = matching[offset:offset + limit]
-        return web.json_response({"files": page, "total": len(matching),
+        return web.json_response({"files": page, "folders": folders[:20], "total": len(matching),
                                   "has_more": offset + limit < len(matching), "offset": offset})
 
     async def thumb(request):

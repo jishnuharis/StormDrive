@@ -296,6 +296,49 @@
     } catch (e) { if (seq === listSeq) showError(e); }
   }
 
+  // Extra search filters, sent with every search and "Load more".
+  let adv = {};
+  const hasAdv = () => Object.values(adv).some(Boolean);
+  function searchUrl(q) {
+    const extra = new URLSearchParams();
+    if (adv.here && state.path !== "Root") extra.set("folder", state.path);
+    ["fav", "shared", "days", "min", "max"].forEach((k) => { if (adv[k]) extra.set(k, adv[k]); });
+    return `/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${extra}`;
+  }
+
+  function searchNow() {
+    clearTimeout(searchTimer);
+    const q = $("q").value.trim();
+    if (q || hasAdv()) runSearch(q); else loadFolder(state.path);
+  }
+
+  function openFilters() {
+    const check = (key, label) => {
+      const box = h("input", { type: "checkbox" });
+      box.checked = !!adv[key];
+      return { key, get: () => (box.checked ? "1" : ""), el: h("label", { className: "field" }, box, ` ${label}`) };
+    };
+    const choose = (key, label, options) => {
+      const sel = h("select", { "aria-label": label }, ...options.map(([v, t]) => h("option", { value: v, text: t })));
+      sel.value = adv[key] || "";
+      return { key, get: () => sel.value, el: h("div", { className: "field" }, sel) };
+    };
+    const fields = [check("here", "Only this folder and its subfolders"), check("fav", "Favourites"),
+      check("shared", "Shared"),
+      choose("days", "Added", [["", "Added any time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["365", "Last year"]]),
+      choose("min", "Minimum size", [["", "No minimum size"], ["1000000", "At least 1 MB"], ["10000000", "At least 10 MB"]]),
+      choose("max", "Maximum size", [["", "No maximum size"], ["1000000", "Up to 1 MB"], ["10000000", "Up to 10 MB"]])];
+    const apply = (values) => {
+      adv = values;
+      $("filters-btn").classList.toggle("on", hasAdv());
+      closeSheet();
+      searchNow();
+    };
+    openSheet("Search filters", [...fields.map((f) => f.el), h("div", { className: "actions" },
+      h("button", { text: "Apply filters", on: { click: () => apply(Object.fromEntries(fields.map((f) => [f.key, f.get()]))) } }),
+      h("button", { text: "Reset filters", on: { click: () => apply({}) } }))]);
+  }
+
   async function runSearch(q) {
     const seq = ++listSeq;
     if (state.mode !== "search" || state.query !== q) endSelecting();
@@ -304,16 +347,16 @@
     state.offset = 0;
     setStatus("Searching...");
     try {
-      const res = await api(`/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${listParams(0)}`);
+      const res = await api(`${searchUrl(q)}&${listParams(0)}`);
       const data = await res.json();
       if (seq !== listSeq) return;
       renderCrumb();
-      renderFolders([]);
+      renderFolders(data.folders || []);
       $("files-title").textContent = `${data.total} match(es)`;
       state.hasMore = data.has_more;
       state.offset = data.files.length;
       renderFiles(data.files, true);
-      setStatus(data.files.length ? "" : "No matches.");
+      setStatus(data.files.length || data.folders?.length ? "" : "No matches.");
     } catch (e) { if (seq === listSeq) showError(e); }
   }
 
@@ -322,7 +365,7 @@
     if (loadingMore === seq) return;
     loadingMore = seq;
     const base = state.mode === "search"
-      ? `/api/search?sort=${state.sort}&q=${encodeURIComponent(state.query)}`
+      ? searchUrl(state.query)
       : state.mode === "timeline"
         ? `/api/timeline/files?sort=${state.sort}&key=${encodeURIComponent(state.key)}`
         : `/api/folder?path=${encodeURIComponent(state.path)}`;
@@ -1180,9 +1223,10 @@
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
     clearTimeout(searchTimer);
-    const q = $("q").value.trim();
-    searchTimer = setTimeout(() => (q ? runSearch(q) : loadFolder(state.path)), 300);
+    searchTimer = setTimeout(searchNow, 300);
   });
+  $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") { searchNow(); e.target.blur(); } });
+  $("filters-btn").addEventListener("click", openFilters);
   document.querySelectorAll("#chips .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       state.filter = chip.dataset.filter;
