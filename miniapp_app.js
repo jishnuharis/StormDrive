@@ -348,9 +348,18 @@
     $("more").hidden = !state.hasMore;
   }
 
+  // The length of a video or audio file, drawn over its thumbnail.
+  function durationBadge(seconds) {
+    if (!seconds) return null;
+    const hours = Math.floor(seconds / 3600), mins = Math.floor((seconds % 3600) / 60);
+    const two = (n) => String(n).padStart(2, "0");
+    const text = hours ? `${hours}:${two(mins)}:${two(seconds % 60)}` : `${mins}:${two(seconds % 60)}`;
+    return h("span", { className: "dur", text });
+  }
+
   function fileCard(f, selectable = true) {
     const card = h("button", { className: "file" + (state.picked.has(f.id) ? " picked" : ""), "data-id": f.id });
-    const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24));
+    const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24), durationBadge(f.duration));
     Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
     const tick = h("span", { className: "tick", text: "✓" });
     const sub = [fmtSize(f.size), f.tags && f.tags.length ? "#" + f.tags[0] : ""].filter(Boolean).join("  ");
@@ -424,8 +433,8 @@
       const res = await api(`/api/thumb/${id}`);
       const url = URL.createObjectURL(await res.blob());
       thumbUrls.push(url);
-      holder.textContent = "";
-      holder.appendChild(h("img", { src: url, alt: "" }));
+      const badge = holder.querySelector(".dur");  // keep the overlay when the picture arrives
+      holder.replaceChildren(h("img", { src: url, alt: "" }), ...(badge ? [badge] : []));
     } catch (e) { /* keep the type label */ }
   }
 
@@ -649,7 +658,7 @@
         } catch (e) { showError(e); }
       });
 
-      const picture = h("div", { className: "thumb panel-thumb" }, icon(f.type, 24));
+      const picture = h("div", { className: "thumb panel-thumb" }, icon(f.type, 24), durationBadge(f.duration));
       loadThumb(id, picture);
       const tile = (glyph, label, run) => h("button", { className: "tile", on: { click: run } }, icon(glyph, 22), h("span", { text: label }));
       const paintFav = (on) => favBtn.replaceChildren(icon("star", 22), h("span", { text: on ? "Unfavourite" : "Favourite" }));
@@ -1817,7 +1826,7 @@
       ["Why am I asked to reopen it?", "Sign-in lasts one hour. Open the drive from the bot again."],
       ["Can I run my own?", "Yes. StormDrive is open source under the MIT license."],
     ],
-    news: ["Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
+    news: ["Clean thumbnails with a duration badge", "Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
       "Storage analytics and Timeline open in their own screens", "Smaller header and tab bar, and a new Settings tab"],
     coming: ["Downloads that work reliably outside Telegram", "Bulk selection inside Timeline", "Viewing Trash beyond 500 files"],
   };

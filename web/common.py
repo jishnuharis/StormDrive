@@ -123,6 +123,7 @@ def _file_json(rec: dict) -> dict:
         "name": rec["filename"],
         "type": effective_type(rec),
         "size": rec.get("file_size"),
+        "duration": rec.get("duration"),
         "stored_at": rec.get("stored_at"),
         "modified_at": rec.get("modified_at") or rec.get("stored_at"),
         "tags": [t for t in (rec.get("tags") or "").split(",") if t],

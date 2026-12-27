@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from aiohttp import web
 from dbthread import db as _db
 from archive import backup_ages, backup_health
-from cards import _cell_bytes
+from cards import _source_bytes
 from config import IST, OWNER_ID
 from paths import normalize_path
 from timeline import bounds_for
@@ -114,7 +114,9 @@ def register(app: web.Application, ctx: Context) -> None:
         rec = await _db(store.get_file, int(request.match_info["id"]))
         if rec is None or rec.get("deleted_at"):
             return web.Response(status=404)
-        data = await _cell_bytes(bot, rec)
+        data = await _source_bytes(bot, rec)
+        if data is None:  # the app shows its own type icon
+            return web.Response(status=404)
         return web.Response(body=data, content_type="image/jpeg",
                             headers={"Cache-Control": "private, max-age=3600"})
 

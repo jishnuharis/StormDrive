@@ -109,7 +109,7 @@ def test_open_returns_a_bot_link_and_missing_files_404(bot_env):
     assert missing == 404
 
 
-def test_thumbnail_is_a_jpeg(bot_env):
+def test_thumbnail_without_a_picture_is_404(bot_env):
     headers = {"X-Init-Data": signed_init_data()}
 
     async def scenario(client):
@@ -117,7 +117,7 @@ def test_thumbnail_is_a_jpeg(bot_env):
         return resp.status, resp.content_type, await resp.read()
 
     status, ctype, body = _run(bot_env, scenario)
-    assert status == 200 and ctype == "image/jpeg" and body[:2] == b"\xff\xd8"
+    assert status == 404
 
 
 def test_page_is_served_without_sign_in(bot_env):
@@ -1010,3 +1010,10 @@ def test_profile_photo_is_404_when_it_cannot_be_read(bot_env):
         return (await client.get("/api/me/photo", headers=SIGNED)).status
 
     assert _session(bot_env, scenario) == 404
+
+
+def test_file_lists_carry_the_duration(bot_env):
+    from web.common import _file_json
+
+    rec = {"message_id": 1, "filename": "clip.mp4", "type": "video", "duration": 75}
+    assert _file_json(rec)["duration"] == 75

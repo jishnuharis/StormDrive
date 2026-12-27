@@ -392,26 +392,19 @@ def _decorate(img: Image.Image, file_type: str, name: str, meta: str) -> Image.I
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def _draw_badge(img: Image.Image, text: str) -> Image.Image:
-    font = _load_font(11)
+def _draw_badge(img: Image.Image, text: str, bottom: int = 8) -> Image.Image:
+    """A rounded duration pill with a play mark, ``bottom`` px above the lower right corner."""
+    font = _load_font(12)
     base = img.convert("RGBA")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    bbox = draw.textbbox((0, 0), text, font=font)
-    text_w = bbox[2] - bbox[0]
-    text_h = bbox[3] - bbox[1]
-    pad = 6
-    box_w = text_w + pad * 2
-    box_h = text_h + pad * 2
-    x2 = base.width - 8
-    y2 = base.height - 8
-    x1 = x2 - box_w
-    y1 = y2 - box_h
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=4, fill=(0, 0, 0, 179))
-    draw.text(
-        (x1 + pad - bbox[0], y1 + pad - bbox[1]),
-        text, font=font, fill=(255, 255, 255, 255),
-    )
+    height, x2, y2 = 20, base.width - 8, base.height - bottom
+    x1 = x2 - int(draw.textlength(text, font=font)) - 29
+    mid = y2 - height // 2
+    draw.rounded_rectangle([x1, y2 - height, x2, y2], radius=height // 2, fill=(0, 0, 0, 184),
+                           outline=(255, 255, 255, 56))
+    draw.polygon([(x1 + 9, mid - 4), (x1 + 16, mid), (x1 + 9, mid + 4)], fill=(255, 255, 255, 255))
+    draw.text((x1 + 21, mid), text, font=font, fill=(255, 255, 255, 255), anchor="lm")
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
@@ -426,7 +419,7 @@ def render_thumbnail(
     """Return a JPEG thumbnail card.
 
     With a name, the card gets a type tag and a strip showing the name and the
-    duration (or size). Never raises on bad input: undecodable or missing image
+    size, plus a duration pill for timed files. Never raises on bad input: undecodable or missing image
     data falls back to a coloured placeholder with an icon for the type.
     """
     img = None
@@ -445,10 +438,10 @@ def render_thumbnail(
         img = _placeholder(file_type, size, name)
     length = format_duration(duration)
     if name:
-        meta = length or (format_bytes(file_size) if file_size is not None else "")
+        meta = format_bytes(file_size) if file_size is not None else ""
         img = _decorate(img, file_type, name, meta)
-    elif length is not None:
-        img = _draw_badge(img, length)
+    if length is not None:  # sits above the name strip when there is one
+        img = _draw_badge(img, length, bottom=35 if name else 8)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85)
     return buf.getvalue()

@@ -17,7 +17,7 @@ Only the owner can use the drive; a visitor to the Mini App sees just the About 
 - Folder tree with create, rename, move and delete. Empty folders are kept.
 - Store mode: send files into the open folder. Files sent outside Store mode go to an Inbox folder.
 - Mini App inside Telegram: browse, upload, preview, play, share and manage the drive (see [Mini App](#mini-app)).
-- Browse as a list or as cards. Cards show a rendered thumbnail with a duration badge for videos, like a phone gallery.
+- Browse as a list or as cards. Cards show a rendered thumbnail like a phone gallery, with a duration badge on videos and audio.
 - Search by file name, scoped to the current folder or all folders, filtered to the last 7 or 30 days.
 - Browse by type, Recent and Favourites views.
 - Multi-select with bulk retrieve, favourite, copy, move, rename pattern, set type and delete.
@@ -181,6 +181,7 @@ Set `PORT` and `PUBLIC_URL`, then open **Drive** from the menu button in your ch
 | Saved | Favourites and pinned folders |
 | Settings | Trash, shared links, duplicate cleaner, timeline, storage analytics, backups and preferences |
 
+- **Thumbnails.** The Mini App shows the clean picture or frame with only a duration badge; files without one show a type icon.
 - **Files.** Preview photos, play audio and video, read PDFs, rename, tag, add notes, move, copy, share and trash.
 - **Storage analytics.** Tap a folder to drill into it; Back goes up one level. **Show in Files** opens that folder.
 - **Timeline.** Pick today, this week or a month. The files open in the same screen.

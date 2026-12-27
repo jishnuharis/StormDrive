@@ -58,8 +58,8 @@ def _save_source(path, data: bytes) -> None:
         log.warning("could not write thumbnail cache %s", path.name)
 
 
-async def _cell_bytes(bot, rec: dict) -> bytes:
-    """Draw the card for ``rec``. Only the downloaded picture is cached, so renames show."""
+async def _source_bytes(bot, rec: dict) -> bytes | None:
+    """The clean picture or frame for ``rec``, or None if there is none."""
     path = _source_path(rec)
     source = None
     try:
@@ -71,6 +71,12 @@ async def _cell_bytes(bot, rec: dict) -> bytes:
         source = await fetch_thumbnail_bytes(bot, rec["thumb_file_id"])
         if source is not None:
             _save_source(path, source)
+    return source
+
+
+async def _cell_bytes(bot, rec: dict) -> bytes:
+    """Draw the bot's card: the picture with its overlays, so renames show."""
+    source = await _source_bytes(bot, rec)
     return render_thumbnail(source, effective_type(rec), rec.get("duration"), size=SHEET_CELL,
                             name=rec.get("filename") or "", file_size=rec.get("file_size"))
 

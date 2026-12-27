@@ -392,3 +392,13 @@ ul.about-card{padding-left:2rem}ul.about-card li+li{margin-top:.375rem}
 .faq p{margin:0;padding:0 .875rem .75rem;color:var(--hint)}
 body.guest :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view,#screen-back){display:none!important}
 .segment.wide button{padding-inline:.125rem;min-width:0}
+
+/* clean thumbnails: the only overlay is the duration pill */
+.thumb{position:relative}
+.thumb[data-type=document] img{object-position:top}
+.dur{position:absolute;right:.25rem;bottom:.25rem;display:flex;align-items:center;gap:.25rem;padding:.0625rem .375rem;border-radius:6rem;background:rgb(0 0 0/.72);border:1px solid rgb(255 255 255/.22);color:#fff;font-size:.6875rem;font-weight:600;line-height:1.5;pointer-events:none}
+.dur::before{content:"";border-left:.3125rem solid;border-block:.1875rem solid transparent}
+:root[data-view=list] .thumb .dur{right:.125rem;bottom:.125rem;padding:0 .25rem;font-size:.5625rem}
+:root[data-view=list] .thumb .dur::before{display:none}
+.filehead .dur{right:.125rem;bottom:.125rem;padding:0 .25rem;font-size:.5625rem}
+.filehead .dur::before{display:none}
