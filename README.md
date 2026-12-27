@@ -4,6 +4,10 @@ A private Telegram bot that turns a private group into a file archive. You send 
 
 Only the owner can use the bot. Anyone else who joins the archive group is removed automatically.
 
+![StormDrive Mini App: home, files, file details and storage views](screenshots/miniapp.png)
+
+*Screenshots use sample data.*
+
 ## Features
 
 - Folder tree with create, rename, move and delete. Empty folders are kept.
@@ -152,3 +156,7 @@ The tests cover path handling, the store (folders, trash, share tokens, search, 
 Tabs: Home, Files, Recent, Saved, More. Upload (up to 50 MB per file), share links,
 favourites, pinned folders, bulk copy and rename, duplicate cleaner, Trash and storage views.
 No new environment variables or database migrations.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled Inter font and PDF.js keep their own licenses.

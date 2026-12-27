@@ -14,7 +14,7 @@ srv.listen(0,async()=>{const b=await pp.launch({args:chromium.args,executablePat
 try{const p=await b.newPage();const errs=[];p.on("pageerror",e=>errs.push(e.message));await p.setRequestInterception(true);p.on("request",r=>r.url().includes("telegram.org")?r.respond({contentType:"text/javascript",body:'window.Telegram={WebApp:{initData:"x",initDataUnsafe:{},ready(){},expand(){}}}'}):r.continue());
 await p.goto(`http://localhost:${srv.address().port}/`);await p.click("[data-tab=files]");await wait(400);
 const press=async t=>{await p.evaluate(t=>[...document.querySelectorAll("#sheet button")].find(b=>b.textContent===t).click(),t);await wait(300)};
-const has=t=>p.$$eval("#screen button",(a,t)=>a.some(b=>b.textContent===t),t);
+const has=t=>p.$$eval("#screen button",(a,t)=>a.some(b=>b.textContent===t&&!b.disabled),t);
 await p.click('#files .file[data-id="1"]');await wait(300);await press("Preview");assert(await has("Next"));
 await p.keyboard.press("ArrowRight");await wait(300);assert(await has("Previous")&&!(await has("Next")),"arrow key");
 const box=await(await p.$("#screen .stage img")).boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;

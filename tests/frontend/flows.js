@@ -2,6 +2,8 @@
 // Run: npm run flows [screenshot-folder]. Fails if any check or page script fails.
 const http=require("http"),fs=require("fs"),path=require("path");
 const D=path.join(__dirname,"../../"),OUT=process.argv[2]||require("os").tmpdir();
+// The upload checks need a real file, large enough to take several chunks so a pause lands mid-upload.
+fs.mkdirSync(OUT,{recursive:true});fs.writeFileSync(path.join(OUT,"test-upload.txt"),Buffer.alloc(5*1024*1024,"x"));
 const chromium=require("@sparticuz/chromium"),pp=require("puppeteer-core");
 const day=(d)=>new Date(Date.now()-d*864e5).toISOString().slice(0,10);
 const mk=(id,name,type,size,extra={})=>({id,name,type,size,tags:[],stored_at:day(0),modified_at:day(0),folder:"Root/Documents",note:"",favourite:false,deleted_at:day(1),...extra});
@@ -266,7 +268,7 @@ await go("upload: pause, resume and the Uploads view",async()=>{
   await clickText("#sheet button","Start upload");await wait(120);
   await clickText(".upload-row button","Pause");await wait(500);
   check("pausing marks the upload Paused",await ev(()=>[...document.querySelectorAll(".upload-row")].some(r=>/Paused/.test(r.textContent))));
-  await clickText(".upload-row button","Resume");await wait(1200);
+  await clickText(".upload-row button","Resume");await wait(2500);
   check("resuming finishes the upload",await ev(()=>[...document.querySelectorAll(".upload-row")].some(r=>/Done/.test(r.textContent))));
   await shot("U07_paused_resumed");
   await closeAll();

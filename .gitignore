@@ -9,3 +9,4 @@ thumbs/
 backups/
 
 *.session*
+node_modules/

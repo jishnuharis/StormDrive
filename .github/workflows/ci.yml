@@ -25,3 +25,19 @@ jobs:
         run: pytest -q
       - name: Check front-end syntax
         run: node --check miniapp_app.js
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: tests/frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: tests/frontend
+        run: npm ci
+      - name: Browser tests
+        working-directory: tests/frontend
+        run: for t in *.js; do echo "== $t"; timeout 180 node "$t" || exit 1; done

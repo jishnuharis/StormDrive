@@ -107,7 +107,17 @@ def test_file_and_folder_shares(bot_env):
     tap("fsmk:24:0")
     ctx.args = [f"d_{store.get_folder_share('Root/Work')['token']}"]
     bot.calls.clear()
-    run(handlers.start_command(update, ctx))
+    tasks = []
+    ctx.application = N(create_task=lambda coro, update=None: tasks.append(coro))
+
+    async def open_folder_link():
+        await handlers.start_command(update, ctx)
+        assert not bot.calls  # the handler returns before any file is sent
+        await tasks.pop()
+        await handlers.start_command(update, ctx)  # again at once: refused
+        assert not tasks
+
+    run(open_folder_link())
     assert len([c for c in bot.calls if c[0] == "copy_message"]) == 2
     tap("fsrm")
     assert store.get_folder_share("Root/Work") is None

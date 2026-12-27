@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 
 import uploadq
 import views
@@ -15,10 +16,22 @@ from telegram.ext import ContextTypes
 from uploads import dup_queue, upload_queue
 
 
+FOLDER_SHARE_COOLDOWN = 30  # seconds, per user
+_last_folder_share: dict[int, float] = {}
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     args = context.args or []
     if args and args[0].startswith("d_"):
-        await _open_folder_share(update, context, args[0][2:])
+        uid, now = update.effective_user.id, time.monotonic()
+        if now - _last_folder_share.get(uid, float("-inf")) < FOLDER_SHARE_COOLDOWN:
+            await update.message.reply_text("⏳ Please wait a bit before opening another folder.")
+            return
+        _last_folder_share[uid] = now
+        # Sending a big folder can take minutes, so it must not hold up other updates.
+        context.application.create_task(
+            _open_folder_share(update, context, args[0][2:]), update=update
+        )
         return
     if args and args[0].startswith("f_"):
         await _open_share(update, context, args[0][2:])

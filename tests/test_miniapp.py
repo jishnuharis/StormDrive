@@ -867,8 +867,9 @@ class _UploadBot:
 
 def _resumable_client(bot_env, bot, monkeypatch):
     import miniapp
+    import web.common
 
-    monkeypatch.setattr(miniapp, "SESSIONS_DIR", bot_env / "sessions")
+    monkeypatch.setattr(web.common, "SESSIONS_DIR", bot_env / "sessions")
     store = make_store(bot_env)
     app = miniapp.build_web_app(bot, store, "storm_bot", bot_token=TOKEN, owner_id=42)
     return store, app
