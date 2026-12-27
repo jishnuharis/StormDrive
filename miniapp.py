@@ -36,14 +36,16 @@ from collections import deque
 
 from aiohttp import web
 from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
+from telegram.error import RetryAfter, TelegramError
 
 import mtproto
-from cards import _cell_bytes
-from config import BOT_TOKEN, DATA_DIR, IST, OWNER_ID
+from cards import _cell_bytes, make_preview, needs_preview
+from config import ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR, IST, OWNER_ID
 from media import classify_by_extension, effective_type
 from paths import child_path, normalize_path, parent_path
 from timeline import bounds_for
-from store import Store
+from store import Store, now_ist_iso
+from uploads import _media_of
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +66,9 @@ SEARCH_LIMIT = 200
 MAX_QUERY = 200
 MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
-SORTS = ("newest", "oldest", "alpha", "size")
+MAX_UPLOAD = 50 * 1000 * 1000  # the Bot API's limit for files a bot sends
+SHARE_HOURS = (1, 24, 168)
+SORTS = ("newest", "oldest", "alpha", "size", "smallest")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
 PAGE_SIZE = 60
 PAGE_MAX = 200
@@ -147,6 +151,11 @@ def _matches_filter(file_type: str, chosen: str) -> bool:
     if chosen == "other":
         return not any(file_type in group for group in TYPE_GROUPS.values())
     return file_type in TYPE_GROUPS.get(chosen, set())
+
+
+def _smallest_first(files: list[dict]) -> list[dict]:
+    """Smallest first, with unknown sizes at the end."""
+    return sorted(files, key=lambda f: (f["size"] is None, f["size"] or 0))
 
 
 def _page_args(query) -> tuple[int, int, str]:
@@ -271,7 +280,8 @@ def build_web_app(bot, store: Store, username: str,
         if request.path.startswith("/api/"):
             if not verify_init_data(request.headers.get("X-Init-Data", ""), bot_token, owner_id):
                 response = _bad("Not allowed. Reopen the drive from your bot.", 401)
-            elif request.method == "POST" and request.content_type != "application/json":
+            elif request.method == "POST" and request.content_type != (
+                    "multipart/form-data" if request.path == "/api/upload" else "application/json"):
                 response = _bad("Send JSON.", 415)
             elif request.method == "POST" and not writes.allow():
                 response = _bad("Too many changes. Wait a minute and try again.", 429)
@@ -300,8 +310,10 @@ def build_web_app(bot, store: Store, username: str,
         for name in store.list_subfolders(path):
             child = normalize_path(f"{path}/{name}")
             folders.append({"name": name, "path": child, "count": store.tree_file_count(child)})
-        matching = [_file_json(r) for r in store.list_files(path, sort=sort)]
+        matching = [_file_json(r) for r in store.list_files(path, sort="newest" if sort == "smallest" else sort)]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        if sort == "smallest":
+            matching = _smallest_first(matching)
         page = matching[offset:offset + limit]
         return web.json_response({
             "path": path, "folders": folders, "files": page, "total": len(matching),
@@ -318,6 +330,15 @@ def build_web_app(bot, store: Store, username: str,
             return web.json_response({"files": [], "total": 0, "has_more": False})
         matching = [_file_json(r) for r in store.search(q)[:SEARCH_LIMIT]]
         matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        sort = request.query.get("sort")
+        if sort == "alpha":
+            matching.sort(key=lambda f: f["name"].lower())
+        elif sort == "size":
+            matching.sort(key=lambda f: f["size"] or 0, reverse=True)
+        elif sort == "smallest":
+            matching = _smallest_first(matching)
+        elif sort == "oldest":
+            matching.sort(key=lambda f: str(f.get("stored_at")))
         page = matching[offset:offset + limit]
         return web.json_response({"files": page, "total": len(matching),
                                   "has_more": offset + limit < len(matching), "offset": offset})
@@ -516,7 +537,7 @@ def build_web_app(bot, store: Store, username: str,
         body = await _json(request)
         mid = body.get("id") if body else None
         rec = _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
-        if rec is None or rec.get("type") != "video":
+        if rec is None or not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")):
             return _bad("That video no longer exists.", 404)
         token = make_stream_token(mid, bot_token)
         return web.json_response({"url": f"/stream/{mid}?t={token}"})
@@ -526,13 +547,14 @@ def build_web_app(bot, store: Store, username: str,
         if not check_stream_token(mid, request.query.get("t", ""), bot_token):
             return _bad("This play link has expired. Tap Play again.", 403)
         rec = _live_file(mid)
-        if rec is None or rec.get("type") != "video":
+        if rec is None or not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")):
             return _bad("That video no longer exists.", 404)
         size = rec.get("file_size")
         if not size:
             return _bad("This video cannot be played here.", 404)
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
         path = _cache_file(mid)
+        headers["Content-Type"] = mimetypes.guess_type(rec["filename"])[0] or "application/octet-stream"
         if not path.exists():
             if size <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
                 ok = await _fetch_to_cache(rec, path)
@@ -641,6 +663,146 @@ def build_web_app(bot, store: Store, username: str,
             store.trash_file(mid)
         return web.json_response({"trashed": len(ids)})
 
+    async def upload(request):
+        folder = _safe_path(request.query.get("folder", "Root"))
+        if folder is None or not store.folder_exists(folder):
+            return _bad("That folder does not exist.", 404)
+        part = await (await request.multipart()).next()
+        name = _clean_name(getattr(part, "filename", None))
+        if name is None:
+            return _bad("That file name cannot be used.")
+        data = bytearray()
+        while chunk := await part.read_chunk():
+            data += chunk
+            if len(data) > MAX_UPLOAD:
+                return _bad("Files over 50 MB must be sent in the chat.", 413)
+        if not data:
+            return _bad("That file is empty.")
+        try:
+            msg = await bot.send_document(
+                chat_id=ARCHIVE_CHAT_ID, document=bytes(data), filename=name,
+                disable_content_type_detection=True)
+        except RetryAfter:
+            return _bad("Telegram is busy. Wait a minute and retry.", 429)
+        except TelegramError:
+            log.warning("upload failed", exc_info=True)
+            return _bad("Telegram did not accept the file. Retry.", 502)
+        try:
+            kind, obj = _media_of(msg)
+            dups = store.find_duplicates(obj.file_unique_id)
+            if dups and request.query.get("force") != "1":
+                await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=msg.message_id)
+                return _bad(f"Already stored as {dups[0]['filename']} in {dups[0]['folder']}.", 409)
+            thumb_obj = getattr(obj, "thumbnail", None)
+            file_type = classify_by_extension(name)
+            rec = {
+                "message_id": msg.message_id, "filename": name, "folder": folder,
+                "type": file_type, "stored_at": now_ist_iso(), "file_size": len(data),
+                "duration": getattr(obj, "duration", None),
+                "thumb_file_id": thumb_obj.file_id if thumb_obj else None,
+                "file_unique_id": obj.file_unique_id,
+                "send_file_id": obj.file_id, "send_kind": kind,
+            }
+            store.add_file(rec)
+        except Exception:
+            log.exception("could not record an upload")
+            await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=msg.message_id)
+            return _bad("Could not save the file. Retry.", 500)
+        if needs_preview(rec):
+            try:
+                await make_preview(bot, rec, obj.file_id)
+            except Exception:
+                log.warning("no preview for %s", msg.message_id)
+        return web.json_response({"file": _file_json(rec)})
+
+    async def share(request):
+        try:
+            body = await request.json()
+            hours, once = int(body["hours"]), body.get("once") is True
+        except (ValueError, KeyError, TypeError):
+            return _bad("Bad request.")
+        if hours not in SHARE_HOURS:
+            return _bad("Pick 1 hour, 1 day or 7 days.")
+        if "path" in body:
+            path = _safe_path(body["path"])
+            if path is None or path == "Root" or not store.folder_exists(path):
+                return _bad("That folder cannot be shared.", 404)
+            start = "d_" + store.create_folder_share(path, hours, once)
+        else:
+            mid = body.get("id")
+            rec = store.get_file(mid) if isinstance(mid, int) else None
+            if rec is None or rec.get("deleted_at"):
+                return _bad("That file no longer exists.", 404)
+            start = "f_" + store.create_share(mid, hours, once)
+        return web.json_response({"url": f"https://t.me/{username}?start={start}"})
+
+    def listing(records):
+        return [_file_json(r) for r in records]
+
+    async def home(_request):
+        count, size = store.totals()
+        return web.json_response({
+            "count": count, "size": size, "folder_count": len(store.all_folder_paths() - {"Root"}),
+            "pins": store.pins(), "folders": store.recent_folders(6), "files": listing(store.recent(9))})
+
+    async def recent(_request):
+        return web.json_response({"files": listing(store.recent(60))})
+
+    async def saved(_request):
+        return web.json_response({"pins": store.pins(), "files": listing(store.favourites())})
+
+    async def duplicates(_request):
+        return web.json_response({"groups": [
+            [{**_file_json(r), "folder": r["folder"]} for r in g] for g in store.duplicate_groups()[:50]]})
+
+    async def pin(request):
+        try:
+            path = _safe_path((await request.json())["path"])
+        except (ValueError, KeyError, TypeError):
+            return _bad("Bad request.")
+        if path is None or path == "Root" or not store.folder_exists(path):
+            return _bad("That folder cannot be pinned.", 404)
+        store.toggle_pin(path)
+        return web.json_response({"pinned": path in store.pins()})
+
+    async def bulk(request):
+        checked = await _batch(request)
+        if isinstance(checked, web.Response):
+            return checked
+        ids, body = checked
+        action = body.get("action")
+        if action == "favourite":
+            for mid in ids:
+                store.update_file(mid, favourite=1)
+        elif action == "rename":
+            base = _clean_name(body.get("name"), 180)
+            if base is None:
+                return _bad("That name cannot be used.")
+            stem, dot, ext = base.rpartition(".")
+            if not dot:
+                stem, ext = base, ""
+            for n, mid in enumerate(ids, 1):
+                rec = store.get_file(mid)
+                name = f"{stem} {n}{dot}{ext}" if len(ids) > 1 else base
+                store.update_file(mid, filename=store.unique_name(rec["folder"], rec["type"], name))
+        elif action == "copy":
+            dest = _safe_path(body.get("dest"))
+            if dest is None or not store.folder_exists(dest):
+                return _bad("That folder does not exist.", 404)
+            for done, mid in enumerate(ids):
+                rec = store.get_file(mid)
+                try:
+                    sent = await bot.copy_message(
+                        chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                except TelegramError:
+                    return _bad(f"Telegram stopped after {done} of {len(ids)} copies.", 502)
+                store.add_file({
+                    **rec, "message_id": sent.message_id, "folder": dest, "stored_at": now_ist_iso(),
+                    "favourite": False, "share_token": None, "share_expires": None, "share_once": 0})
+        else:
+            return _bad("Unknown action.")
+        return web.json_response({"done": len(ids)})
+
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:
         app.router.add_get(route, static)
@@ -668,6 +830,12 @@ def build_web_app(bot, store: Store, username: str,
     app.router.add_get("/stream/{id:\\d+}", stream)
     app.router.add_post("/api/restore", restore)
     app.router.add_get("/api/shares", shares)
+    for route, handler in (("home", home), ("recent", recent), ("saved", saved), ("duplicates", duplicates)):
+        app.router.add_get(f"/api/{route}", handler)
+    app.router.add_post("/api/pin", pin)
+    app.router.add_post("/api/bulk", bulk)
+    app.router.add_post("/api/upload", upload)
+    app.router.add_post("/api/share", share)
     app.router.add_post("/api/shares/revoke", revoke_share)
     return app
 

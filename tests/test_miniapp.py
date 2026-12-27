@@ -536,3 +536,76 @@ def test_too_many_changes_get_429(bot_env):
             return codes
 
     assert asyncio.run(go()) == [200, 200, 429]
+
+
+def test_upload_and_share_check_their_input(bot_env):
+    from aiohttp import FormData
+
+    async def scenario(client):
+        head = {"X-Init-Data": signed_init_data()}
+        form = FormData()
+        form.add_field("file", b"", filename="a.txt")
+        empty = await client.post("/api/upload", data=form, headers=head)
+        anon = await client.post("/api/upload", data=b"x")
+        hours = await client.post("/api/share", json={"id": 1, "hours": 5}, headers=head)
+        return empty.status, anon.status, hours.status
+
+    assert _run(bot_env, scenario) == (400, 401, 400)
+
+
+def test_upload_stores_the_file_once(bot_env):
+    from types import SimpleNamespace as NS
+
+    from aiohttp import FormData
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    deleted = []
+
+    class Bot:
+        async def send_document(self, **kw):
+            doc = NS(file_id="f", file_unique_id="brand-new", thumbnail=None)
+            return NS(message_id=900 + len(deleted), document=doc, photo=None, video=None,
+                      audio=None, voice=None, sticker=None, animation=None, video_note=None)
+
+        async def delete_message(self, **kw):
+            deleted.append(kw["message_id"])
+
+    store = make_store(bot_env)
+    app = miniapp.build_web_app(Bot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            out = []
+            for _ in range(2):
+                form = FormData()
+                form.add_field("file", b"hello", filename="a.txt")
+                res = await client.post("/api/upload", data=form,
+                                        headers={"X-Init-Data": signed_init_data()})
+                out.append(res.status)
+            return out
+
+    assert asyncio.run(go()) == [200, 409]
+    assert store.get_file(900)["filename"] == "a.txt" and len(deleted) == 1
+
+
+def test_tab_data_and_bulk_checks(bot_env):
+    async def scenario(client):
+        head = {"X-Init-Data": signed_init_data()}
+        out = [(await client.get(f"/api/{n}", headers=head)).status
+               for n in ("home", "recent", "saved", "duplicates")]
+        bad = await client.post("/api/bulk", json={"ids": [999999], "action": "copy"}, headers=head)
+        return out, bad.status >= 400
+
+    assert _run(bot_env, scenario) == ([200] * 4, True)
+
+
+def test_smallest_sort_is_accepted(bot_env):
+    async def scenario(client):
+        res = await client.get("/api/folder?path=Root&sort=smallest",
+                               headers={"X-Init-Data": signed_init_data()})
+        sizes = [f["size"] for f in (await res.json())["files"] if f["size"] is not None]
+        return res.status, sizes == sorted(sizes)
+
+    assert _run(bot_env, scenario) == (200, True)

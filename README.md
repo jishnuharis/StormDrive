@@ -129,3 +129,9 @@ pytest -q
 ```
 
 The tests cover path handling, the store (folders, trash, share tokens, search, size history), JSON migration, thumbnail and disk report rendering, and the bot's callback flows. The callback tests use a fake bot, so they do not talk to Telegram. Live behaviour (uploads, thumbnails from real messages, flood limits when sending many cards) still needs a manual check on a real archive.
+
+## Mini App
+
+Tabs: Home, Files, Recent, Saved, More. Upload (up to 50 MB per file), share links,
+favourites, pinned folders, bulk copy and rename, duplicate cleaner, Trash and storage views.
+No new environment variables or database migrations.

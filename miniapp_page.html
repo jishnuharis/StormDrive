@@ -16,6 +16,7 @@
       <option value="oldest">Oldest</option>
       <option value="alpha">A to Z</option>
       <option value="size">Largest</option>
+      <option value="smallest">Smallest</option>
     </select>
     <button id="select-toggle">Select</button>
   </div>
@@ -32,6 +33,11 @@
     <div id="crumb" class="crumb"></div>
   </div>
   <div class="row gap-top">
+    <button id="upload-btn">Upload</button>
+    <input id="upload-input" type="file" multiple hidden>
+    <button id="refresh-btn">Refresh</button>
+    <button id="pin-btn">Pin</button>
+    <button id="share-folder-btn">Share</button>
     <button id="folder-btn">Folder</button>
     <button id="trash-view-btn">Trash</button>
     <button id="shares-btn">Shares</button>
@@ -39,7 +45,8 @@
     <button id="storage-btn">Storage</button>
   </div>
 </header>
-<main>
+<main id="view" hidden></main>
+<main id="files-main">
   <div id="status">Loading...</div>
   <div id="folders-wrap" hidden><h3>Folders</h3><div id="folders" class="folders"></div></div>
   <div id="files-wrap" hidden><h3 id="files-title">Files</h3><div id="files" class="grid"></div>
@@ -49,10 +56,13 @@
 
 <div id="bar" class="bar" hidden>
   <span id="picked">0 selected</span>
+  <button id="all-btn">All</button><button id="copy-btn">Copy</button><button id="rename-btn">Rename</button><button id="fav-btn">★</button>
   <button id="move-btn">Move</button>
   <button id="trash-btn" class="danger">Trash</button>
   <button id="cancel-btn">Cancel</button>
 </div>
+
+<nav id="tabs"><button data-tab="home">Home</button><button data-tab="files">Files</button><button data-tab="recent">Recent</button><button data-tab="saved">Saved</button><button data-tab="more">More</button></nav>
 
 <div id="picker" class="picker" hidden>
   <div class="picker-box">

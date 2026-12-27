@@ -43,6 +43,7 @@
   }
 
   function buzz() {
+    try { if (localStorage.getItem("haptics") === "off") return; } catch (e) { /* no storage */ }
     try { tg.HapticFeedback.impactOccurred("light"); } catch (e) { /* not supported here */ }
   }
 
@@ -120,7 +121,7 @@
   }
 
   function closeSheet() {
-    document.querySelectorAll("#sheet video").forEach((v) => v.pause());
+    document.querySelectorAll("#sheet video, #sheet audio").forEach((v) => v.pause());
     $("sheet").hidden = true;
   }
 
@@ -169,7 +170,8 @@
 
   function fileCard(f) {
     const card = h("button", { className: "file" + (state.picked.has(f.id) ? " picked" : ""), "data-id": f.id });
-    const thumb = h("div", { className: "thumb", text: f.type });
+    const thumb = h("div", { className: "thumb", text: f.type, "data-type": f.type });
+    Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
     const tick = h("span", { className: "tick", text: "✓" });
     const sub = [fmtSize(f.size), f.tags && f.tags.length ? "#" + f.tags[0] : ""].filter(Boolean).join("  ");
     card.append(thumb, tick, h("div", { className: "meta", text: f.name }), h("div", { className: "meta sub", text: sub }));
@@ -190,8 +192,10 @@
     card.addEventListener("click", () => {
       if (suppressClick) { suppressClick = false; return; }
       if (state.selecting) { togglePick(f.id); refreshCards(); return; }
+      previewIds = [...card.parentNode.parentNode.querySelectorAll(".file[data-photo]")].map((c) => Number(c.dataset.id));
       openFilePanel(f.id);
     });
+    if (f.type === "photo" || f.type === "image") card.dataset.photo = "1";
     loadThumb(f.id, thumb);
     return card;
   }
@@ -243,7 +247,7 @@
     state.offset = 0;
     setStatus("Searching...");
     try {
-      const res = await api(`/api/search?q=${encodeURIComponent(q)}&${listParams(0)}`);
+      const res = await api(`/api/search?sort=${state.sort}&q=${encodeURIComponent(q)}&${listParams(0)}`);
       const data = await res.json();
       renderCrumb();
       renderFolders([]);
@@ -257,7 +261,7 @@
 
   async function loadMore() {
     const base = state.mode === "search"
-      ? `/api/search?q=${encodeURIComponent(state.query)}`
+      ? `/api/search?sort=${state.sort}&q=${encodeURIComponent(state.query)}`
       : state.mode === "timeline"
         ? `/api/timeline/files?key=${encodeURIComponent(state.key)}`
         : `/api/folder?path=${encodeURIComponent(state.path)}`;
@@ -271,6 +275,7 @@
   }
 
   function reload() {
+    if (state.tab && state.tab !== "files") return showTab(state.tab);
     if (state.mode === "search") runSearch(state.query);
     else if (state.mode === "timeline") showPeriod(state.key);
     else loadFolder(state.path);
@@ -343,8 +348,10 @@
         h("div", { className: "actions" },
           f.type === "photo" || f.type === "image"
             ? h("button", { text: "Preview", on: { click: () => showPreview(id) } }) : null,
-          f.type === "video"
-            ? h("button", { text: "Play", on: { click: () => playVideo(id) } }) : null,
+          f.type === "video" || f.type === "audio" || f.type === "music" || f.type === "voice"
+            ? h("button", { text: "Play", on: { click: () => playVideo(id, f.type === "video" ? "video" : "audio") } }) : null,
+          h("button", { text: "Copy", on: { click: () => { state.picked = new Set([id]); closeSheet(); $("copy-btn").click(); } } }),
+          h("button", { text: "Share", on: { click: () => openShareSheet({ id }) } }),
           h("button", { text: "Open in chat", on: { click: () => openFile(id) } }),
           h("button", { text: "Move", on: { click: () => { closeSheet(); state.selecting = true; state.picked = new Set([id]); updateBar(); refreshCards(); openPicker(); } } }),
           h("button", { className: "danger", text: "Trash", on: { click: () => trashOne(id) } })),
@@ -352,15 +359,24 @@
     } catch (e) { showError(e); }
   }
 
+  let previewUrl = null;
+  let previewIds = [];
   async function showPreview(id) {
     try {
       const res = await api(`/api/preview/${id}`);
-      const url = URL.createObjectURL(await res.blob());
-      openSheet("Preview", [h("img", { className: "preview", src: url, alt: "" })]);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(await res.blob());
+      const img = h("img", { className: "preview", src: previewUrl, alt: "" });
+      img.addEventListener("click", () => img.classList.toggle("zoom"));
+      const at = previewIds.indexOf(id);
+      const step = (text, to) => to === undefined || at < 0 ? null : h("button", { text, on: { click: () => showPreview(to) } });
+      openSheet("Preview (tap to zoom)", [h("div", { className: "stage" }, img),
+        h("div", { className: "actions" }, step("Previous", previewIds[at - 1]), step("Next", previewIds[at + 1]),
+          h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
     } catch (e) { showError(e); }
   }
 
-  async function playVideo(id) {
+  async function playVideo(id, tag = "video") {
     try {
       const data = await postJson("/api/stream-token", { id });
       // Check the link first, so a too-large video shows its message instead of a blank player.
@@ -370,7 +386,7 @@
         try { message = (await check.json()).error || message; } catch (e) { /* not JSON */ }
         throw new Error(message);
       }
-      openSheet("Video", [h("video", { className: "preview", controls: "", preload: "metadata", src: data.url })]);
+      openSheet("Player", [h(tag, { className: "preview", controls: "", preload: "metadata", src: data.url })]);
     } catch (e) { showError(e); }
   }
 
@@ -464,18 +480,30 @@
     openSheet("Folder", children);
   }
 
+  async function togglePin() {
+    try {
+      const { pinned } = await postJson("/api/pin", { path: state.path });
+      setStatus(pinned ? "Folder pinned." : "Folder unpinned.");
+    } catch (e) { showError(e); }
+  }
+
   function parentOf(path) {
     return path.split("/").slice(0, -1).join("/") || "Root";
   }
 
   // ---- Trash ----
+  function daysLeft(deleted) {
+    const at = Date.parse(deleted);
+    return Number.isNaN(at) ? "" : ` · ${Math.max(0, Math.ceil(30 - (Date.now() - at) / 864e5))} days left`;
+  }
+
   async function openTrash() {
     try {
       const res = await api("/api/trash");
       const data = await res.json();
       const rows = data.files.length
         ? data.files.map((f) => h("div", { className: "listrow" },
-            h("div", { className: "label", text: `${f.name} (${f.folder.split("/").join(" › ")})` }),
+            h("div", { className: "label", text: `${f.name} (${f.folder.split("/").join(" › ")}) · ${fmtSize(f.size) || "size unknown"} · deleted ${String(f.deleted_at || "").slice(0, 10)}${daysLeft(f.deleted_at)}` }),
             h("button", { text: "Restore", on: { click: async () => {
               try {
                 await postJson("/api/restore", { ids: [f.id] });
@@ -484,6 +512,13 @@
               } catch (e) { showError(e); }
             } } })))
         : [h("div", { className: "info", text: "Trash is empty." })];
+      if (data.files.length > 1) rows.unshift(h("button", { text: "Restore all shown", on: { click: async () => {
+        try {
+          for (let i = 0; i < data.files.length; i += 50) await postJson("/api/restore", { ids: data.files.slice(i, i + 50).map((f) => f.id) });
+        } catch (e) { showError(e); }
+        openTrash();
+        reload();
+      } } }));
       openSheet("Trash (kept for 30 days)", rows);
     } catch (e) { showError(e); }
   }
@@ -568,7 +603,293 @@
     } catch (e) { showError(e); }
   }
 
+  // ---- upload and share ----
+  function sendFile(file, folder, force, row) {
+    const note = h("span", { text: "Waiting" });
+    const action = h("button", { text: "Cancel" });
+    row.replaceChildren(h("div", { text: file.name }), note, action);
+    return new Promise((done) => {
+      const xhr = new XMLHttpRequest();
+      const offer = (text, label, fn) => {
+        note.textContent = text;
+        action.hidden = !label;
+        action.textContent = label || "";
+        action.onclick = fn || null;
+        done();
+      };
+      const retry = (again) => () => sendFile(file, folder, again, row).then(reload);
+      if (file.size > 50e6) return offer("Over 50 MB. Send it in the chat.");
+      action.onclick = () => xhr.abort();
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) note.textContent = `Uploading ${Math.round((100 * e.loaded) / e.total)}%`;
+      };
+      xhr.upload.onload = () => { note.textContent = "Saving to Telegram..."; action.hidden = true; };
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+        if (xhr.status === 200) offer("Done");
+        else if (xhr.status === 409) offer(data.error, "Keep both", retry(true));
+        else offer(data.error || "Upload failed.", "Retry", retry(force));
+      };
+      xhr.onerror = () => offer("Network error.", "Retry", retry(force));
+      xhr.onabort = () => offer("Cancelled", "Retry", retry(force));
+      xhr.open("POST", `/api/upload?folder=${encodeURIComponent(folder)}${force ? "&force=1" : ""}`);
+      xhr.setRequestHeader("X-Init-Data", initData);
+      const form = new FormData();
+      form.append("file", file, file.name);
+      xhr.send(form);
+    });
+  }
+
+  async function chooseUpload(files) {
+    try {
+      const { folders } = await (await api("/api/folders")).json();
+      const pick = h("select", {}, ...[...new Set(["Root", ...folders])].map((f) => h("option", { value: f, text: f })));
+      pick.value = state.path;
+      openSheet(`Upload ${files.length} file(s) to`, [pick,
+        h("button", { text: "Start upload", on: { click: () => uploadFiles(files, pick.value) } })]);
+    } catch (e) { showError(e); }
+  }
+
+  let uploading = 0;
+  async function uploadFiles(files, folder) {
+    const rows = files.map((f) => h("div", { className: "field" }, f.name + " · Waiting"));
+    const total = h("progress", { max: files.length, value: 0 });
+    openSheet("Upload to " + folder.split("/").join(" › "), [total, ...rows]);
+    const tg = window.Telegram.WebApp;
+    if (!uploading++) tg.enableClosingConfirmation?.();
+    for (let i = 0; i < files.length; i++) { await sendFile(files[i], folder, false, rows[i]); total.value = i + 1; }
+    if (!--uploading) tg.disableClosingConfirmation?.();
+    setStatus("Upload finished. Check the list for any failures.");
+    reload();
+  }
+
+  function openShareSheet(target) {
+    const once = h("input", { type: "checkbox" });
+    const out = h("div", { className: "info" });
+    const make = async (hours) => {
+      try {
+        const { url } = await postJson("/api/share", { ...target, hours, once: once.checked });
+        const copy = () => navigator.clipboard.writeText(url).then(() => setStatus("Link copied."), () => setStatus("Select the link to copy it."));
+        const send = () => window.Telegram.WebApp.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(url));
+        out.replaceChildren(h("div", { text: url }),
+          h("button", { text: "Copy", on: { click: copy } }),
+          h("button", { text: "Send", on: { click: send } }));
+      } catch (e) { out.textContent = e.message; }
+    };
+    openSheet("Share link", [
+      h("label", {}, once, " One-time link"),
+      h("div", { className: "actions" }, ...[[1, "1 hour"], [24, "1 day"], [168, "7 days"]]
+        .map(([n, label]) => h("button", { text: label, on: { click: () => make(n) } }))),
+      out,
+    ]);
+  }
+
+  // ---- tabs ----
+  const pref = (key, value) => {
+    try {
+      if (value === undefined) return localStorage.getItem(key);
+      localStorage.setItem(key, value);
+    } catch (e) { /* storage unavailable */ }
+    return null;
+  };
+  function applyPrefs() {
+    document.documentElement.dataset.theme = pref("theme") || "system";
+    document.documentElement.dataset.view = pref("view") || "grid";
+  }
+  const button = (text, click) => h("button", { text, on: { click } });
+  const section = (title, items, cls) => [h("h3", { text: title }),
+    items.length ? h("div", { className: cls }, ...items) : h("div", { className: "info", text: "Nothing here yet." })];
+  const openFolder = async (path) => { showTab("files"); await loadFolder(path); };
+  const folderButtons = (paths) => paths.map((p) => h("button", { className: "folder", text: p.replace(/^Root\//, ""), on: { click: () => openFolder(p) } }));
+  const cards = (files) => files.map(fileCard);
+
+  async function showTab(tab) {
+    if (tab !== state.tab) { endSelecting(); refreshCards(); }
+    state.tab = tab;
+    const files = tab === "files";
+    document.querySelector("header").hidden = !files;
+    $("files-main").hidden = !files;
+    $("view").hidden = files;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    if (files) return;
+    const view = $("view");
+    if (tab === "more") return view.replaceChildren(...moreView());
+    if (!view.children.length) view.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { className: "skeleton" })));
+    try {
+      const data = await (await api("/api/" + tab)).json();
+      if (state.tab !== tab) return;
+      releaseThumbs();
+      const out = [];
+      if (tab === "home") {
+        const name = window.Telegram.WebApp.initDataUnsafe.user?.first_name || "";
+        out.push(h("h2", { text: `StormDrive · Hi ${name}` }),
+          h("div", { className: "info", text: `${data.count} files · ${data.folder_count} folders · ${fmtSize(data.size) || "0 B"} known size` }),
+          h("div", { className: "actions" },
+            button("Upload", () => { openFolder("Root"); $("upload-input").click(); }),
+            button("New folder", async () => { await openFolder("Root"); openFolderPanel(); }),
+            button("Trash", openTrash), button("Shared links", openShares)),
+          ...section("Pinned folders", folderButtons(data.pins), "folders"),
+          ...section("Recently used folders", folderButtons(data.folders), "folders"),
+          ...section("Recent files", cards(data.files), "grid"));
+      } else if (tab === "saved") {
+        out.push(...section("Pinned folders", folderButtons(data.pins), "folders"),
+          ...section("Favourites", cards(data.files), "grid"));
+      } else {
+        const days = new Map();
+        data.files.forEach((f) => {
+          const day = String(f.stored_at || "").slice(0, 10) || "Undated";
+          if (!days.has(day)) days.set(day, []);
+          days.get(day).push(f);
+        });
+        days.forEach((list, day) => out.push(...section("Stored " + day, cards(list), "grid")));
+        if (!days.size) out.push(...section("Recently stored", [], "grid"));
+      }
+      view.replaceChildren(...out);
+      if (tab !== "home") view.prepend(listTools(view));
+    } catch (e) {
+      view.replaceChildren(h("div", { text: e.message }), button("Retry", () => showTab(tab)));
+    }
+  }
+
+  function listTools(view) {
+    const q = h("input", { type: "search", placeholder: "Search this list" });
+    const type = h("select", {}, ...["all", "photo", "video", "document", "audio"].map((v) => h("option", { value: v, text: v })));
+    const sort = h("select", {}, ...["newest", "oldest", "name", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
+    const cardsNow = [...view.querySelectorAll(".file")];
+    const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
+    const apply = () => cardsNow.forEach((c) => {
+      const kind = c.querySelector(".thumb").dataset.type || "";
+      c.hidden = !name(c).includes(q.value.trim().toLowerCase()) || (type.value !== "all" && !({ photo: ["photo", "image"], video: ["video"], document: ["document", "code"], audio: ["audio", "voice"] }[type.value] || []).includes(kind));
+    });
+    q.addEventListener("input", apply);
+    type.addEventListener("change", apply);
+    sort.addEventListener("change", () => view.querySelectorAll(".grid").forEach((grid) => {
+      const list = [...grid.children];
+      const num = (c, k) => Number(c.dataset[k]) || 0;
+      const by = {
+        newest: (a, b) => num(b, "at") - num(a, "at"), oldest: (a, b) => num(a, "at") - num(b, "at"),
+        name: (a, b) => name(a).localeCompare(name(b)), largest: (a, b) => num(b, "size") - num(a, "size"),
+        smallest: (a, b) => (num(a, "size") || Infinity) - (num(b, "size") || Infinity),
+      }[sort.value];
+      grid.append(...list.sort(by));
+    }));
+    return h("div", { className: "row" }, q, type, sort);
+  }
+
+  async function openFolders() {
+    try {
+      const { folders } = await (await api("/api/folders")).json();
+      openSheet("All folders", folderButtons(folders).map((b) => { b.addEventListener("click", closeSheet); return b; }));
+    } catch (e) { showError(e); }
+  }
+
+  function moreView() {
+    const toggle = (key, a, b) => () => { pref(key, pref(key) === a ? b : a); applyPrefs(); showTab("more"); };
+    const theme = () => {
+      const all = ["system", "light", "dark"];
+      pref("theme", all[(all.indexOf(pref("theme") || "system") + 1) % 3]);
+      applyPrefs(); showTab("more");
+    };
+    return [
+      ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
+        button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "actions"),
+      ...section("Storage", [button("Storage overview", openStorage)], "actions"),
+      ...section("Appearance", [button("Theme: " + (pref("theme") || "system"), theme),
+        button("Layout: " + (pref("view") || "grid"), toggle("view", "list", "grid")),
+        button("Haptics: " + (pref("haptics") || "on"), toggle("haptics", "off", "on"))], "actions"),
+      h("h3", { text: "Backups and about" }),
+      h("div", { className: "info", text: "Backups and restore are managed from the bot chat. StormDrive keeps your files in your Telegram archive group." }),
+    ];
+  }
+
+  async function openDuplicates() {
+    try {
+      const { groups } = await (await api("/api/duplicates")).json();
+      const boxes = [];
+      const rows = groups.flatMap((g) => [h("h3", { text: `${g[0].name} · ${g.length} copies` }),
+        ...g.map((f, i) => {
+          const box = h("input", { type: "checkbox" });
+          box.checked = i > 0;
+          boxes.push([box, f]);
+          return h("label", { className: "info" }, box, ` ${f.name} · ${f.folder} · ${fmtSize(f.size)}`);
+        })]);
+      const clean = async () => {
+        const chosen = boxes.filter(([b]) => b.checked).map(([, f]) => f);
+        if (!chosen.length) return;
+        const list = chosen.slice(0, 8).map((f) => `${f.folder}/${f.name}`).join("\n");
+        if (!(await confirmBox(`Move ${chosen.length} ticked file(s) to Trash?\n${list}`.slice(0, 250)))) return;
+        try {
+          await postJson("/api/trash", { ids: chosen.map((f) => f.id) });
+          openDuplicates();
+        } catch (e) { showError(e); }
+      };
+      openSheet("Duplicates (ticked go to Trash)", rows.length ? [...rows, button("Move ticked to Trash", clean)]
+        : [h("div", { text: "No duplicates found." })]);
+    } catch (e) { showError(e); }
+  }
+
+  async function bulk(action, extra) {
+    try {
+      await postJson("/api/bulk", { action, ids: [...state.picked], ...extra });
+      closeSheet(); endSelecting(); refreshCards(); reload();
+    } catch (e) { showError(e); closeSheet(); }
+  }
+  $("all-btn").addEventListener("click", () => {
+    const root = state.tab === "files" ? $("files") : $("view");
+    root.querySelectorAll(".file").forEach((c) => state.picked.add(Number(c.dataset.id)));
+    refreshCards(); updateBar();
+  });
+  $("fav-btn").addEventListener("click", () => state.picked.size && bulk("favourite"));
+  $("rename-btn").addEventListener("click", () => {
+    if (!state.picked.size) return;
+    const input = h("input", { placeholder: "New name (numbered if several)" });
+    openSheet("Rename", [input, button("Rename", () => bulk("rename", { name: input.value }))]);
+  });
+  $("copy-btn").addEventListener("click", async () => {
+    if (!state.picked.size) return;
+    try {
+      const { folders } = await (await api("/api/folders")).json();
+      openSheet("Copy to", folders.map((f) => button(f, () => bulk("copy", { dest: f }))));
+    } catch (e) { showError(e); }
+  });
+
+  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const dropped = [...(e.dataTransfer?.files || [])];
+    if (dropped.length) chooseUpload(dropped);
+  });
+
   // ---- wiring ----
+  const back = window.Telegram.WebApp.BackButton;
+  const overlays = () => ["picker", "sheet"].filter((id) => !$(id).hidden);
+  const syncBack = () => {
+    if (!back) return;
+    if (overlays().length || (state.tab && state.tab !== "home")) back.show(); else back.hide();
+  };
+  back?.onClick(() => {
+    const open = overlays()[0];
+    if (open === "sheet") closeSheet();
+    else if (open) $(open).hidden = true;
+    else if (state.tab === "files" && state.path !== "Root") loadFolder(parentOf(state.path));
+    else showTab("home");
+  });
+  const watcher = new MutationObserver(syncBack);
+  ["picker", "sheet", "view"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
+  $("refresh-btn").addEventListener("click", reload);
+  $("pin-btn").addEventListener("click", togglePin);
+  $("share-folder-btn").addEventListener("click", () => {
+    if (state.path === "Root") setStatus("Open a folder to share it.");
+    else openShareSheet({ path: state.path });
+  });
+  $("upload-btn").addEventListener("click", () => $("upload-input").click());
+  $("upload-input").addEventListener("change", () => {
+    const files = [...$("upload-input").files];
+    $("upload-input").value = "";
+    if (files.length) chooseUpload(files);
+  });
   $("up").addEventListener("click", () => {
     if (state.mode === "folder" && state.path !== "Root") loadFolder(parentOf(state.path));
   });
@@ -600,7 +921,8 @@
   $("timeline-btn").addEventListener("click", openTimeline);
   $("storage-btn").addEventListener("click", openStorage);
 
+  applyPrefs();
   updateBar();
   if (!initData) setStatus("Open this from your bot in Telegram.");
-  else loadFolder("Root");
+  else { loadFolder("Root"); showTab("home"); }
 })();
