@@ -8,6 +8,7 @@
   --danger: #ef4444;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); padding-bottom: 72px; }
 header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px; border-bottom: 1px solid var(--card); }
 .row { display: flex; gap: 8px; align-items: center; }

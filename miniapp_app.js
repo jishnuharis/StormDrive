@@ -5,7 +5,7 @@
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg) { tg.ready(); tg.expand(); }
   const initData = tg ? tg.initData : "";
-  const SESSION_MSG = "Session expired. Close the drive and reopen it from your bot.";
+  const SESSION_MSG = "This drive opens only for its owner, from the bot in Telegram. If it has been open for an hour, reopen it from the bot.";
 
   let current = "Root";
   let selecting = false;

@@ -202,3 +202,36 @@ def test_bad_batches_are_refused(bot_env):
     assert _post(bot_env, "/api/trash", {"ids": list(range(1000, 1201))}, SIGNED)[0] == 400
     assert _post(bot_env, "/api/trash", {"ids": [999]}, SIGNED)[0] == 409
     assert _post(bot_env, "/api/trash", {"nope": 1}, SIGNED)[0] == 400
+
+
+def test_hidden_panels_stay_hidden_in_the_stylesheet():
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parents[1] / "miniapp_style.css").read_text()
+    assert "[hidden] { display: none !important; }" in css
+
+
+class _MenuBot:
+    def __init__(self):
+        self.menus = []
+
+    async def set_chat_menu_button(self, chat_id=None, menu_button=None):
+        self.menus.append((chat_id, type(menu_button).__name__))
+
+
+def test_menu_button_is_shown_only_to_the_owner(monkeypatch):
+    import miniapp
+
+    monkeypatch.setenv("PUBLIC_URL", "https://drive.example.up.railway.app")
+    bot = _MenuBot()
+    asyncio.run(miniapp.set_menu_button(bot, owner_id=42))
+    assert bot.menus == [(None, "MenuButtonDefault"), (42, "MenuButtonWebApp")]
+
+
+def test_no_menu_button_when_public_url_is_missing(monkeypatch):
+    import miniapp
+
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    bot = _MenuBot()
+    asyncio.run(miniapp.set_menu_button(bot, owner_id=42))
+    assert bot.menus == [(None, "MenuButtonDefault")]

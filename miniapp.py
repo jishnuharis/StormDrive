@@ -31,7 +31,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 
 from aiohttp import web
-from telegram import MenuButtonWebApp, WebAppInfo
+from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from cards import _cell_bytes
 from config import BOT_TOKEN, OWNER_ID
@@ -236,11 +236,22 @@ async def start(application) -> None:
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", port).start()
     application.bot_data["miniapp_runner"] = runner
+    await set_menu_button(application.bot)
+    log.info("Mini App listening on port %s", port)
+
+
+async def set_menu_button(bot, owner_id: int = OWNER_ID) -> None:
+    """Show the Drive button only in the owner's chat.
+
+    The default button is reset first, so a button set by an earlier version
+    of the bot stops showing for everyone else.
+    """
+    await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
     public_url = os.environ.get("PUBLIC_URL", "").strip()
     if public_url:
-        await application.bot.set_chat_menu_button(
+        await bot.set_chat_menu_button(
+            chat_id=owner_id,
             menu_button=MenuButtonWebApp(text="Drive", web_app=WebAppInfo(url=public_url)))
-    log.info("Mini App listening on port %s", port)
 
 
 async def stop(application) -> None:
