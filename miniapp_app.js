@@ -155,7 +155,16 @@
   }
 
   // ---- sheets (the panel that slides up over the drive) ----
+  function stopMedia() {
+    viewSeq++;
+    viewStep = null;
+    document.querySelectorAll("#sheet video, #sheet audio").forEach((v) => {
+      v.pause(); v.removeAttribute("src"); v.load();
+    });
+  }
+
   function openSheet(title, children) {
+    stopMedia();
     const box = $("sheet-box");
     box.innerHTML = "";
     box.appendChild(h("h3", { text: title }));
@@ -166,7 +175,7 @@
   }
 
   function closeSheet() {
-    document.querySelectorAll("#sheet video, #sheet audio").forEach((v) => v.pause());
+    stopMedia();
     $("sheet").hidden = true;
   }
 
@@ -430,34 +439,80 @@
   }
 
   let previewUrl = null;
+  let viewSeq = 0;
+  let viewStep = null;
   let previewIds = [];
   async function showPreview(id) {
+    const seq = ++viewSeq;
     try {
       const res = await api(`/api/preview/${id}`);
+      const blob = await res.blob();
+      if (seq !== viewSeq) return; // closed, or a newer picture was asked for
       if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(await res.blob());
-      const img = h("img", { className: "preview", src: previewUrl, alt: "" });
-      img.addEventListener("click", () => img.classList.toggle("zoom"));
+      previewUrl = URL.createObjectURL(blob);
+      const img = h("img", { className: "preview", src: previewUrl, alt: "", draggable: "false" });
       const at = previewIds.indexOf(id);
-      const step = (text, to) => to === undefined || at < 0 ? null : h("button", { text, on: { click: () => showPreview(to) } });
+      const prev = at < 0 ? undefined : previewIds[at - 1];
+      const next = at < 0 ? undefined : previewIds[at + 1];
+      let start = null;
+      let swiped = false;
+      img.addEventListener("pointerdown", (e) => { start = [e.clientX, e.clientY]; swiped = false; });
+      img.addEventListener("pointerup", (e) => {
+        if (!start || img.classList.contains("zoom")) return;
+        const dx = e.clientX - start[0];
+        if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(e.clientY - start[1])) return;
+        swiped = true;
+        const to = dx < 0 ? next : prev;
+        if (to !== undefined) showPreview(to);
+      });
+      img.addEventListener("click", () => { if (!swiped) img.classList.toggle("zoom"); });
+      const step = (text, to) => to === undefined ? null : h("button", { text, on: { click: () => showPreview(to) } });
       openSheet("Preview (tap to zoom)", [h("div", { className: "stage" }, img),
-        h("div", { className: "actions" }, step("Previous", previewIds[at - 1]), step("Next", previewIds[at + 1]),
+        h("div", { className: "actions" }, step("Previous", prev), step("Next", next),
+          h("button", { text: "Download", on: { click: () => download(id) } }),
           h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
-    } catch (e) { showError(e); }
+      viewStep = (dir) => { const to = dir < 0 ? prev : next; if (to !== undefined) showPreview(to); };
+    } catch (e) { if (seq === viewSeq) showError(e); }
+  }
+
+  async function playableUrl(id) {
+    const { url } = await postJson("/api/stream-token", { id });
+    // Check the link first, so a too-large file shows its message instead of a blank player.
+    const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
+    if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "This file cannot be played here.");
+    return url;
   }
 
   async function playVideo(id, tag = "video") {
+    const seq = ++viewSeq;
     try {
-      const data = await postJson("/api/stream-token", { id });
-      // Check the link first, so a too-large video shows its message instead of a blank player.
-      const check = await fetch(data.url, { headers: { Range: "bytes=0-0" } });
-      if (!check.ok) {
-        let message = "This video cannot be played here.";
-        try { message = (await check.json()).error || message; } catch (e) { /* not JSON */ }
-        throw new Error(message);
-      }
-      openSheet("Player", [h(tag, { className: "preview", controls: "", preload: "metadata", src: data.url })]);
-    } catch (e) { showError(e); }
+      const url = await playableUrl(id);
+      if (seq !== viewSeq) return;
+      const media = h(tag, { className: "preview", controls: "", playsinline: "", preload: "metadata", src: url });
+      const speed = h("select", { "aria-label": "Playback speed" },
+        ...[0.5, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
+      speed.value = "1";
+      speed.addEventListener("change", () => { media.defaultPlaybackRate = media.playbackRate = Number(speed.value); });
+      const loop = h("button", { text: "Repeat off", on: { click: () => {
+        media.loop = !media.loop;
+        loop.textContent = media.loop ? "Repeat on" : "Repeat off";
+      } } });
+      const note = h("div", { className: "info" });
+      let retried = false;
+      media.addEventListener("error", async () => {
+        if (!media.getAttribute("src")) return; // the player was closed
+        if (retried) { note.textContent = "Cannot play this here. The format may not be supported; try Download."; return; }
+        retried = true; // the link may have expired: get a new one and resume
+        const at = media.currentTime;
+        try {
+          media.src = await playableUrl(id);
+          media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
+        } catch (e) { note.textContent = e.message; }
+      });
+      openSheet("Player", [media, note, h("div", { className: "actions" }, speed, loop,
+        h("button", { text: "Download", on: { click: () => download(id) } }),
+        h("button", { text: "File info", on: { click: () => openFilePanel(id) } }))]);
+    } catch (e) { if (seq === viewSeq) showError(e); }
   }
 
   async function trashOne(id) {
@@ -1033,6 +1088,8 @@
       if (open === "sheet") closeSheet();
       else if (open) $(open).hidden = true;
       else if (state.selecting) { endSelecting(); refreshCards(); }
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && open === "sheet" && viewStep) {
+      viewStep(e.key === "ArrowLeft" ? -1 : 1);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && state.selecting && !open
         && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {
       e.preventDefault();
