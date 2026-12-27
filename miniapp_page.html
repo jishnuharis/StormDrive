@@ -29,14 +29,6 @@
     <button id="share-folder-btn">Share</button>
     <button id="folder-btn">Folder options</button>
   </div>
-  <div id="chips" class="chips">
-    <button data-filter="all" class="chip on">All</button>
-    <button data-filter="photo" class="chip">Photos</button>
-    <button data-filter="video" class="chip">Videos</button>
-    <button data-filter="document" class="chip">Docs</button>
-    <button data-filter="audio" class="chip">Music</button>
-    <button data-filter="other" class="chip">Other</button>
-  </div>
   <div class="row gap-top path">
     <button id="up" aria-label="Up one folder">‹</button>
     <div id="crumb" class="crumb"></div>
@@ -47,6 +39,14 @@
 </header>
 <main id="view" hidden></main>
 <main id="files-main">
+  <div id="chips" class="chips">
+    <button data-filter="all" class="chip on">All</button>
+    <button data-filter="photo" class="chip">Photos</button>
+    <button data-filter="video" class="chip">Videos</button>
+    <button data-filter="document" class="chip">Docs</button>
+    <button data-filter="audio" class="chip">Music</button>
+    <button data-filter="other" class="chip">Other</button>
+  </div>
   <div id="status">Loading...</div>
   <div id="folders-wrap" hidden><h3>Folders</h3><div id="folders" class="folders"></div></div>
   <div id="files-wrap" hidden><h3 id="files-title">Files</h3><div id="files" class="grid"></div>

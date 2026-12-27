@@ -110,9 +110,16 @@ The database and its backups live in `/data`.
 - The database is SQLite with WAL mode. Each change runs in a transaction, so a tap cannot leave the database half-written.
 - A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk. If an off-site target is configured (S3 variables, or `BACKUP_UPLOAD_URL`), each snapshot is also copied there, and the daily message says whether the copy was saved.
 
-### Updating dependencies
+### Dependencies
 
-Run `uv lock` (or `pip-compile requirements.txt`) and commit the lock file, so every build installs the same versions.
+`requirements.txt` and `requirements-dev.txt` list what the project needs. The Docker image and CI install from the lock files, `requirements.lock` and `requirements-dev.lock`, which pin every package and transitive dependency so that builds are reproducible.
+
+After changing a requirements file, regenerate the locks and commit them:
+
+```bash
+uv pip compile requirements.txt --universal --python-version 3.12 -o requirements.lock
+uv pip compile requirements-dev.txt --universal --python-version 3.12 -o requirements-dev.lock
+```
 - On startup, if the database cannot be opened, the newest valid snapshot is restored automatically.
 - `/restore` replaces the live database. The previous database is saved as `stormdrive-pre-restore-*.sqlite` in the backups folder first.
 - Menu state (current folder, selections) is kept in memory. It resets when the bot restarts. Your files and metadata do not.

@@ -480,7 +480,8 @@ def test_videos_too_large_for_the_bot_say_so_without_mtproto(bot_env, monkeypatc
     async def scenario(client):
         issued = await client.post("/api/stream-token", json={"id": 3003}, headers=SIGNED)
         url = (await issued.json())["url"]
-        resp = await client.get(url)
+        cookie = f"sd_play_3003={issued.cookies['sd_play_3003'].value}"
+        resp = await client.get(url, headers={"Cookie": cookie})
         return resp.status, (await resp.json())["error"]
 
     status, message = _media_session(bot_env, {}, scenario)

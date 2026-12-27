@@ -38,5 +38,4 @@ def test_report_includes_new_figures(bot_env):
     data = archive.disk_data(store)
     assert (data["trash_count"], data["tagged"], data["pinned"], data["folder_links"]) == (1, 1, 1, 1)
     png = archive.render_disk_report(data)
-    open("/tmp/report.png", "wb").write(png)
     assert Image.open(io.BytesIO(png)).size[0] > 0

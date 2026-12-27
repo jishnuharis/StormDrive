@@ -9,8 +9,8 @@ RUN useradd --create-home --uid 1000 stormdrive \
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-COPY requirements.txt ./
-RUN pip install -r requirements.txt
+COPY requirements.lock ./
+RUN pip install -r requirements.lock
 COPY *.py miniapp_page.html miniapp_app.js miniapp_style.css pdf.min.mjs pdf.worker.min.mjs ./
 
 ENV DB_PATH=/data/stormdrive.sqlite

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dbthread import db
 
 
+import services
 import views
 from config import ARCHIVE_CHAT_ID, IST, PAGE_SIZE
 from datetime import datetime, timedelta
@@ -17,11 +18,7 @@ from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup
 
 
 async def _trash_one(store: Store, mid: int) -> bool:
-    rec = await db(store.get_file, mid)
-    if rec is None or rec.get("deleted_at"):
-        return False
-    await db(store.trash_file, mid)
-    return True
+    return bool(await db(services.trash_files, store, [mid]))
 
 
 def _search_extra(st: dict) -> list[list[B]]:

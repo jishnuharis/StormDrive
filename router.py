@@ -7,6 +7,7 @@ from dbthread import db
 import logging
 
 import views
+import services
 from actions import _act_here, _bulk, _rerun_search, _selection, _trash_one
 from archive import send_backup, send_disk_report
 from config import ARCHIVE_CHAT_ID, OWNER_ID, PAGE_SIZE, RECENT_N
@@ -75,7 +76,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
             for path in undo["folders"]:
                 await db(store.create_folder, path)
             for mid in undo["ids"]:
-                await db(store.restore_file, mid)
+                await db(services.restore_one, store, mid)
             await query.answer("↩️ Restored.")
         if st.get("ret") == "results":
             fresh = [await db(store.get_file, mid) for mid in (undo or {}).get("ids", [])]
@@ -258,7 +259,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
                          views.confirm_markup("dtreey", "sel:back"))
             return
         folders = [p for p in await db(store.all_folder_paths) if p == path or p.startswith(path + "/")]
-        ids = await db(store.trash_folder_tree, path)
+        ids = await db(services.trash_folder, store, path)
         st["undo"] = {"ids": ids, "folders": folders}
         st["path"] = parent_path(path)
         st.update(mode="browse", page=0)
@@ -273,12 +274,12 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if rec is None:
             return
         if parts[0] == "unshare":
-            await db(store.revoke_share_token, mid)
+            await db(services.revoke_file_share, store, mid)
             await query.answer("🔒 Share link revoked.")
             await show_panel(context, query, chat_id, mid)
             return
         if parts[0] == "mk":
-            await db(store.create_share, mid, int(parts[2]), once=parts[3] == "1")
+            await db(services.share_file, store, mid, int(parts[2]), parts[3] == "1")
             rec = await db(store.get_file, mid)
         if not await db(store.find_by_share_token, rec.get("share_token")):
             await render(context, query, chat_id, "🔗 How long should the link work?",
@@ -296,13 +297,13 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if path == "Root":
             return
         if data == "fsrm":
-            await db(store.revoke_folder_share, path)
+            await db(services.revoke_folder_share, store, path)
             await query.answer("🔒 Share link revoked.")
             await show_listing(context, query, chat_id, st)
             return
         if data.startswith("fsmk:"):
             _, hours, once = data.split(":")
-            await db(store.create_folder_share, path, int(hours), once == "1")
+            await db(services.share_folder, store, path, int(hours), once == "1")
         share = await db(store.get_folder_share, path)
         if share is None:
             await render(context, query, chat_id,
@@ -381,7 +382,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return await _duplicate_choice(context, query, chat_id, st, data[4:])
 
     if data.startswith("trs:"):
-        await db(store.restore_file, int(data[4:]))
+        await db(services.restore_one, store, int(data[4:]))
         await query.answer("♻️ Restored.")
         await show_trash(context, query, chat_id, st)
         return

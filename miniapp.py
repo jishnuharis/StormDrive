@@ -42,6 +42,7 @@ from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from telegram.error import RetryAfter, TelegramError
 
 import mtproto
+import services
 from dbthread import db as _db
 from archive import backup_ages, backup_health
 from cards import _cell_bytes, make_preview, needs_preview
@@ -623,7 +624,7 @@ def build_web_app(bot, store: Store, username: str,
         path = _safe_path(body.get("path") if body else None)
         if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder cannot be moved to Trash.", 404)
-        return web.json_response({"trashed": len(await _db(store.trash_folder_tree, path))})
+        return web.json_response({"trashed": len(await _db(services.trash_folder, store, path))})
 
     async def _fetch_to_cache(rec: dict, path: Path) -> bool:
         """Download a small video from the Bot API into the cache. False if that fails."""
@@ -779,7 +780,7 @@ def build_web_app(bot, store: Store, username: str,
         ids, _body = checked
         restored = 0
         for mid in ids:
-            if await _db(store.restore_file, mid):
+            if await _db(services.restore_one, store, mid):
                 restored += 1
         return web.json_response({"restored": restored})
 
@@ -801,12 +802,12 @@ def build_web_app(bot, store: Store, username: str,
             mid = body.get("id")
             if not isinstance(mid, int) or isinstance(mid, bool) or await _live_file(mid) is None:
                 return _bad("That link no longer exists.", 404)
-            await _db(store.revoke_share_token, mid)
+            await _db(services.revoke_file_share, store, mid)
         elif kind == "folder":
             path = _safe_path(body.get("path"))
             if path is None:
                 return _bad("That link no longer exists.", 404)
-            await _db(store.revoke_folder_share, path)
+            await _db(services.revoke_folder_share, store, path)
         else:
             return _bad("Unknown link type.")
         return web.json_response({"revoked": True})
@@ -826,9 +827,8 @@ def build_web_app(bot, store: Store, username: str,
         if isinstance(checked, web.Response):
             return checked
         ids, _body = checked
-        for mid in ids:
-            await _db(store.trash_file, mid)
-        return web.json_response({"trashed": len(ids)})
+        trashed = await _db(services.trash_files, store, ids)
+        return web.json_response({"trashed": len(trashed)})
 
     async def upload(request):
         folder = _safe_path(request.query.get("folder", "Root"))
@@ -893,17 +893,16 @@ def build_web_app(bot, store: Store, username: str,
             return _bad("Bad request.")
         if hours not in SHARE_HOURS:
             return _bad("Pick 1 hour, 1 day or 7 days.")
-        if "path" in body:
-            path = _safe_path(body["path"])
-            if path is None or path == "Root" or not await _db(store.folder_exists, path):
-                return _bad("That folder cannot be shared.", 404)
-            start = "d_" + await _db(store.create_folder_share, path, hours, once)
-        else:
-            mid = body.get("id")
-            rec = await _db(store.get_file, mid) if isinstance(mid, int) else None
-            if rec is None or rec.get("deleted_at"):
-                return _bad("That file no longer exists.", 404)
-            start = "f_" + await _db(store.create_share, mid, hours, once)
+        try:
+            if "path" in body:
+                path = _safe_path(body["path"])
+                if path is None:
+                    return _bad("That folder cannot be shared.", 404)
+                start = "d_" + await _db(services.share_folder, store, path, hours, once)
+            else:
+                start = "f_" + await _db(services.share_file, store, body.get("id"), hours, once)
+        except services.ServiceError as err:
+            return _bad(err.message, err.status)
         return web.json_response({"url": f"https://t.me/{username}?start={start}"})
 
     def listing(records):
