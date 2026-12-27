@@ -235,3 +235,304 @@ def test_no_menu_button_when_public_url_is_missing(monkeypatch):
     bot = _MenuBot()
     asyncio.run(miniapp.set_menu_button(bot, owner_id=42))
     assert bot.menus == [(None, "MenuButtonDefault")]
+
+
+def test_folder_paging_returns_pages_and_more_flag(bot_env):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    for i in range(70):
+        store.add_file({"message_id": 1000 + i, "filename": f"bulk{i}.txt", "folder": "Root/Bulk",
+                        "type": "document", "stored_at": f"2026-12-01T10:{i % 60:02d}:00+05:30"})
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            first = await (await client.get("/api/folder?path=Root/Bulk&limit=60", headers=SIGNED)).json()
+            second = await (await client.get("/api/folder?path=Root/Bulk&offset=60&limit=60", headers=SIGNED)).json()
+            return first, second
+
+    first, second = asyncio.run(go())
+    assert len(first["files"]) == 60 and first["has_more"] is True and first["total"] == 70
+    assert len(second["files"]) == 10 and second["has_more"] is False
+
+
+def test_type_filter_limits_files_and_bad_values_fall_back(bot_env):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    store.add_file({"message_id": 2000, "filename": "cat.jpg", "folder": "Root", "type": "photo"})
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            photos = await (await client.get("/api/folder?path=Root&type=photo", headers=SIGNED)).json()
+            bogus = await (await client.get("/api/folder?path=Root&type=drop;table&limit=abc", headers=SIGNED)).json()
+            return photos, bogus
+
+    photos, bogus = asyncio.run(go())
+    assert [f["name"] for f in photos["files"]] == ["cat.jpg"]
+    assert bogus["total"] == 2  # unknown filter means all; bad limit uses the default
+
+
+def _session(bot_env, scenario):
+    """Run a scenario against one app and one store, so changes carry over between requests."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            return await scenario(client)
+
+    return asyncio.run(go())
+
+
+async def _json_post(client, path, payload):
+    resp = await client.post(path, json=payload, headers=SIGNED)
+    return resp.status, await resp.json()
+
+
+def test_rename_keeps_the_extension_and_refuses_slashes(bot_env):
+    async def scenario(client):
+        ok = await _json_post(client, "/api/rename", {"id": 1, "name": "Quarterly"})
+        bad = await _json_post(client, "/api/rename", {"id": 1, "name": "a/b"})
+        gone = await _json_post(client, "/api/rename", {"id": 999, "name": "x"})
+        return ok, bad, gone
+
+    (ok_s, ok), (bad_s, _), (gone_s, _) = _session(bot_env, scenario)
+    assert ok_s == 200 and ok["name"] == "Quarterly.pdf"
+    assert bad_s == 400 and gone_s == 404
+
+
+def test_tags_favourite_and_note_are_saved(bot_env):
+    async def scenario(client):
+        tags = await _json_post(client, "/api/tags", {"id": 1, "tags": ["#Tax", "tax", "2026"]})
+        bad_tags = await _json_post(client, "/api/tags", {"id": 1, "tags": ["a,b"]})
+        fav = await _json_post(client, "/api/favourite", {"id": 1, "on": True})
+        note = await _json_post(client, "/api/note", {"id": 1, "note": "  keep this  "})
+        details = await (await client.get("/api/file/1", headers=SIGNED)).json()
+        return tags, bad_tags[0], fav, note, details
+
+    tags, bad, fav, note, details = _session(bot_env, scenario)
+    assert tags[1]["tags"] == ["2026", "tax"]
+    assert bad == 400 and fav[1]["favourite"] is True and note[1]["note"] == "keep this"
+    assert details["favourite"] is True and details["note"] == "keep this"
+
+
+def test_folder_create_rename_and_trash(bot_env):
+    async def scenario(client):
+        created = await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Taxes"})
+        again = await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Taxes"})
+        renamed = await _json_post(client, "/api/folder/rename", {"path": "Root/Work", "name": "Office"})
+        root = await _json_post(client, "/api/folder/rename", {"path": "Root", "name": "X"})
+        trashed = await _json_post(client, "/api/folder/trash", {"path": "Root/Office"})
+        root_trash = await _json_post(client, "/api/folder/trash", {"path": "Root"})
+        return created, again[0], renamed, root[0], trashed, root_trash[0]
+
+    created, again, renamed, root, trashed, root_trash = _session(bot_env, scenario)
+    assert created[1]["path"] == "Root/Taxes" and again == 409
+    assert renamed[1]["path"] == "Root/Office" and root == 404
+    assert trashed[1]["trashed"] == 2 and root_trash == 404
+
+
+def test_trash_can_be_listed_and_restored(bot_env):
+    async def scenario(client):
+        await _json_post(client, "/api/trash", {"ids": [1]})
+        listing = await (await client.get("/api/trash", headers=SIGNED)).json()
+        restored = await _json_post(client, "/api/restore", {"ids": [1]})
+        after = await (await client.get("/api/folder?path=Root", headers=SIGNED)).json()
+        return listing, restored, after
+
+    listing, restored, after = _session(bot_env, scenario)
+    assert [f["id"] for f in listing["files"]] == [1]
+    assert restored[1]["restored"] == 1
+    assert [f["id"] for f in after["files"]] == [1]
+
+
+def test_share_links_are_listed_and_revoked(bot_env):
+    async def scenario(client):
+        await client.get("/api/open/1", headers=SIGNED)
+        listed = await (await client.get("/api/shares", headers=SIGNED)).json()
+        revoked = await _json_post(client, "/api/shares/revoke", {"kind": "file", "id": 1})
+        after = await (await client.get("/api/shares", headers=SIGNED)).json()
+        return listed, revoked[0], after
+
+    listed, revoked, after = _session(bot_env, scenario)
+    assert [f["id"] for f in listed["files"]] == [1]
+    assert revoked == 200 and after["files"] == []
+
+
+class MediaBot(FakeBot):
+    """A fake bot whose files can be downloaded, as the real Bot API allows for small files."""
+
+    def __init__(self, payloads):
+        super().__init__()
+        self.payloads = payloads
+
+    async def get_file(self, file_id):
+        payload = self.payloads[file_id]
+
+        class _File:
+            file_size = len(payload)
+
+            async def download_as_bytearray(self):
+                return bytearray(payload)
+
+        return _File()
+
+
+def _media_session(bot_env, payloads, scenario):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    store.add_file({"message_id": 3001, "filename": "cat.jpg", "folder": "Root", "type": "photo",
+                    "file_size": 9, "send_file_id": "photo-id", "send_kind": "photo"})
+    store.add_file({"message_id": 3002, "filename": "clip.mp4", "folder": "Root", "type": "video",
+                    "file_size": 10, "send_file_id": "video-id", "send_kind": "video"})
+    store.add_file({"message_id": 3003, "filename": "huge.mp4", "folder": "Root", "type": "video",
+                    "file_size": 500 * 1024 * 1024, "send_file_id": "huge-id", "send_kind": "video"})
+    app = miniapp.build_web_app(MediaBot(payloads), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            return await scenario(client)
+
+    return asyncio.run(go())
+
+
+def test_photo_preview_returns_the_image(bot_env):
+    async def scenario(client):
+        resp = await client.get("/api/preview/1", headers=SIGNED)
+        return resp.status, resp.content_type, await resp.read()
+
+    # Id 1 is a.pdf from the seeded store, which has no send ID, so it has no preview.
+    status, _, _ = _media_session(bot_env, {}, scenario)
+    assert status == 404
+
+    async def photo(client):
+        resp = await client.get("/api/preview/3001", headers=SIGNED)
+        return resp.status, resp.content_type, await resp.read()
+
+    status, ctype, body = _media_session(bot_env, {"photo-id": b"\xff\xd8jpegdata"}, photo)
+    assert status == 200 and ctype == "image/jpeg" and body == b"\xff\xd8jpegdata"
+
+
+def test_stream_token_is_checked_and_expires():
+    import miniapp
+
+    token = miniapp.make_stream_token(7, "secret", now=1_000_000)
+    assert miniapp.check_stream_token(7, token, "secret", now=1_000_100)
+    assert not miniapp.check_stream_token(7, token, "secret", now=1_000_000 + miniapp.STREAM_TTL + 1)
+    assert not miniapp.check_stream_token(8, token, "secret", now=1_000_100)
+    assert not miniapp.check_stream_token(7, token, "other", now=1_000_100)
+    assert not miniapp.check_stream_token(7, "garbage", "secret", now=1_000_100)
+
+
+def test_range_headers_are_parsed_and_checked():
+    import miniapp
+
+    assert miniapp.parse_range(None, 10) is None
+    assert miniapp.parse_range("bytes=2-5", 10) == (2, 5)
+    assert miniapp.parse_range("bytes=4-", 10) == (4, 9)
+    assert miniapp.parse_range("bytes=-3", 10) == (7, 9)
+    for bad in ("bytes=20-30", "bytes=5-2", "items=1-2", "bytes=0-1,4-5"):
+        try:
+            miniapp.parse_range(bad, 10)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_video_plays_in_ranges_with_a_valid_token(bot_env):
+    async def scenario(client):
+        issued = await client.post("/api/stream-token", json={"id": 3002}, headers=SIGNED)
+        url = (await issued.json())["url"]
+        full = await client.get(url)
+        part = await client.get(url, headers={"Range": "bytes=2-4"})
+        forged = await client.get("/stream/3002?t=9999999999.00", headers={"Range": "bytes=0-1"})
+        return url, full.status, await full.read(), part.status, part.headers["Content-Range"], await part.read(), forged.status
+
+    url, full_s, full_b, part_s, crange, part_b, forged_s = _media_session(
+        bot_env, {"video-id": b"0123456789"}, scenario)
+    assert url.startswith("/stream/3002?t=")
+    assert full_s == 200 and full_b == b"0123456789"
+    assert part_s == 206 and crange == "bytes 2-4/10" and part_b == b"234"
+    assert forged_s == 403
+
+
+def test_videos_too_large_for_the_bot_say_so_without_mtproto(bot_env, monkeypatch):
+    import mtproto
+
+    monkeypatch.setattr(mtproto, "enabled", lambda: False)
+
+    async def scenario(client):
+        issued = await client.post("/api/stream-token", json={"id": 3003}, headers=SIGNED)
+        url = (await issued.json())["url"]
+        resp = await client.get(url)
+        return resp.status, (await resp.json())["error"]
+
+    status, message = _media_session(bot_env, {}, scenario)
+    assert status == 413 and "too large" in message
+
+
+def test_timeline_lists_periods_and_their_files(bot_env):
+    async def scenario(client):
+        overview = await (await client.get("/api/timeline", headers=SIGNED)).json()
+        months = await (await client.get("/api/timeline/files?key=m:2026-12", headers=SIGNED)).json()
+        bogus = await client.get("/api/timeline/files?key=x", headers=SIGNED)
+        return overview, months, bogus.status
+
+    overview, months, bogus = _session(bot_env, scenario)
+    assert [q["key"] for q in overview["quick"]] == ["t", "w"]
+    assert any(m["key"] == "m:2026-12" and m["count"] == 3 for m in overview["months"])
+    assert months["title"] == "December 2026" and months["total"] == 3
+    assert bogus == 404
+
+
+def test_storage_reports_sizes_by_folder_and_type(bot_env):
+    async def scenario(client):
+        return await (await client.get("/api/storage?path=Root", headers=SIGNED)).json()
+
+    data = _session(bot_env, scenario)
+    assert data["count"] == 3 and data["size"] == 10 + 20 + 5  # sizes from make_store
+    assert data["folders"][0]["name"] == "Work" and data["folders"][0]["count"] == 2
+    assert {t["type"] for t in data["types"]} >= {"document", "video"}
+
+
+def test_rate_limiter_allows_a_window_then_refuses():
+    import miniapp
+
+    limiter = miniapp.RateLimiter(3, window=60)
+    assert [limiter.allow(now=0), limiter.allow(now=1), limiter.allow(now=2)] == [True, True, True]
+    assert limiter.allow(now=3) is False
+    assert limiter.allow(now=62) is True  # the first call has left the window
+
+
+def test_too_many_changes_get_429(bot_env):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+
+    store = make_store(bot_env)
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42,
+                                write_per_minute=2)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            codes = []
+            for _ in range(3):
+                resp = await client.post("/api/note", json={"id": 1, "note": "x"}, headers=SIGNED)
+                codes.append(resp.status)
+            return codes
+
+    assert asyncio.run(go()) == [200, 200, 429]

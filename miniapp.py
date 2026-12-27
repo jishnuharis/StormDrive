@@ -27,16 +27,22 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl
+
+import mimetypes
+from collections import deque
 
 from aiohttp import web
 from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
+import mtproto
 from cards import _cell_bytes
-from config import BOT_TOKEN, OWNER_ID
-from media import effective_type
-from paths import normalize_path
+from config import BOT_TOKEN, DATA_DIR, IST, OWNER_ID
+from media import classify_by_extension, effective_type
+from paths import child_path, normalize_path, parent_path
+from timeline import bounds_for
 from store import Store
 
 log = logging.getLogger(__name__)
@@ -49,11 +55,25 @@ STATIC = {
 }
 INIT_DATA_MAX_AGE = 60 * 60  # seconds: reopen the drive from the bot after an hour
 LINK_HOURS = 1
+BOT_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # the Bot API cannot send bots more than this
+PLAY_LIMIT = mtproto.WHOLE_LIMIT  # larger videos cannot be fetched whole, so they cannot play
+STREAM_TTL = 10 * 60  # seconds a play link stays valid
+VIDEO_CACHE = DATA_DIR / "video-cache"
+VIDEO_CACHE_KEEP = 3
 SEARCH_LIMIT = 200
 MAX_QUERY = 200
 MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
 SORTS = ("newest", "oldest", "alpha", "size")
+FILTERS = ("all", "photo", "video", "document", "audio", "other")
+PAGE_SIZE = 60
+PAGE_MAX = 200
+TYPE_GROUPS = {
+    "photo": {"photo", "image"},
+    "video": {"video"},
+    "document": {"document", "code"},
+    "audio": {"audio", "voice"},
+}
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
@@ -63,6 +83,24 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
+
+
+class RateLimiter:
+    """Allows ``limit`` calls in any ``window`` seconds. Calls over the limit are refused."""
+
+    def __init__(self, limit: int, window: float = 60.0):
+        self.limit = limit
+        self.window = window
+        self._calls: deque[float] = deque()
+
+    def allow(self, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        while self._calls and now - self._calls[0] > self.window:
+            self._calls.popleft()
+        if len(self._calls) >= self.limit:
+            return False
+        self._calls.append(now)
+        return True
 
 
 def verify_init_data(init_data: str, bot_token: str, owner_id: int,
@@ -103,6 +141,108 @@ def _bad(message: str, status: int = 400) -> web.Response:
     return web.json_response({"error": message}, status=status)
 
 
+def _matches_filter(file_type: str, chosen: str) -> bool:
+    if chosen in ("", "all"):
+        return True
+    if chosen == "other":
+        return not any(file_type in group for group in TYPE_GROUPS.values())
+    return file_type in TYPE_GROUPS.get(chosen, set())
+
+
+def _page_args(query) -> tuple[int, int, str]:
+    """Offset, limit and type filter from the query string, checked."""
+    try:
+        offset = max(0, int(query.get("offset", "0")))
+    except ValueError:
+        offset = 0
+    try:
+        limit = min(PAGE_MAX, max(1, int(query.get("limit", str(PAGE_SIZE)))))
+    except ValueError:
+        limit = PAGE_SIZE
+    chosen = query.get("type", "all")
+    return offset, limit, chosen if chosen in FILTERS else "all"
+
+
+def make_stream_token(mid: int, secret: str, now: float | None = None) -> str:
+    expires = int((time.time() if now is None else now) + STREAM_TTL)
+    sig = hmac.new(secret.encode(), f"{mid}:{expires}".encode(), hashlib.sha256).hexdigest()
+    return f"{expires}.{sig}"
+
+
+def check_stream_token(mid: int, token: str, secret: str, now: float | None = None) -> bool:
+    try:
+        expires_text, sig = token.split(".", 1)
+        expires = int(expires_text)
+    except (ValueError, AttributeError):
+        return False
+    if (time.time() if now is None else now) > expires:
+        return False
+    expected = hmac.new(secret.encode(), f"{mid}:{expires}".encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig)
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """(start, end) inclusive for a single byte range. None when there is no range.
+
+    Raises ValueError for a range that cannot be served.
+    """
+    if not header:
+        return None
+    if not header.startswith("bytes=") or "," in header:
+        raise ValueError("unsupported range")
+    start_text, _, end_text = header[len("bytes="):].partition("-")
+    if start_text == "":
+        length = int(end_text)
+        if length <= 0:
+            raise ValueError("empty range")
+        start, end = max(0, size - length), size - 1
+    else:
+        start = int(start_text)
+        end = int(end_text) if end_text else size - 1
+        end = min(end, size - 1)
+    if start < 0 or start > end or start >= size:
+        raise ValueError("range out of bounds")
+    return start, end
+
+
+def _cache_file(mid: int) -> Path:
+    return VIDEO_CACHE / f"{mid}.mp4"
+
+
+def _trim_cache(keep: int = VIDEO_CACHE_KEEP) -> None:
+    files = sorted(VIDEO_CACHE.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in files[keep:]:
+        old.unlink(missing_ok=True)
+
+
+def _clean_name(raw, limit: int = 200) -> str | None:
+    """A file or folder name from the page, or None if it cannot be used as one."""
+    if not isinstance(raw, str):
+        return None
+    name = raw.strip()
+    if not name or len(name) > limit or "/" in name or name in (".", "..") \
+            or any(ord(ch) < 32 for ch in name):
+        return None
+    return name
+
+
+def _clean_tags(raw) -> list[str] | None:
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, list) or len(raw) > 20:
+        return None
+    tags = set()
+    for item in raw:
+        if not isinstance(item, str):
+            return None
+        tag = item.strip().lstrip("#").lower()
+        if len(tag) > 30 or "," in tag:
+            return None
+        if tag:
+            tags.add(tag)
+    return sorted(tags)
+
+
 def _safe_path(raw: str | None) -> str | None:
     """A folder path from the page, or None if it is not a plain path."""
     if not isinstance(raw, str) or len(raw) > 300:
@@ -113,16 +253,30 @@ def _safe_path(raw: str | None) -> str | None:
     return normalize_path(raw)
 
 
+READ_PER_MINUTE = 600  # a folder page loads one thumbnail per file, so this must be generous
+WRITE_PER_MINUTE = 60
+
+
 def build_web_app(bot, store: Store, username: str,
-                  bot_token: str = BOT_TOKEN, owner_id: int = OWNER_ID) -> web.Application:
+                  bot_token: str = BOT_TOKEN, owner_id: int = OWNER_ID,
+                  read_per_minute: int = READ_PER_MINUTE,
+                  write_per_minute: int = WRITE_PER_MINUTE) -> web.Application:
+    reads = RateLimiter(read_per_minute)
+    writes = RateLimiter(write_per_minute)
+
     @web.middleware
     async def guard(request, handler):
         response = None
+        # Play links carry their own short-lived token and are not counted: seeking sends many requests.
         if request.path.startswith("/api/"):
             if not verify_init_data(request.headers.get("X-Init-Data", ""), bot_token, owner_id):
                 response = _bad("Not allowed. Reopen the drive from your bot.", 401)
             elif request.method == "POST" and request.content_type != "application/json":
                 response = _bad("Send JSON.", 415)
+            elif request.method == "POST" and not writes.allow():
+                response = _bad("Too many changes. Wait a minute and try again.", 429)
+            elif request.method != "POST" and not reads.allow():
+                response = _bad("Too many requests. Wait a minute and try again.", 429)
         if response is None:
             response = await handler(request)
         for name, value in SECURITY_HEADERS.items():
@@ -141,22 +295,32 @@ def build_web_app(bot, store: Store, username: str,
         sort = request.query.get("sort", "newest")
         if sort not in SORTS:
             sort = "newest"
+        offset, limit, chosen = _page_args(request.query)
         folders = []
         for name in store.list_subfolders(path):
             child = normalize_path(f"{path}/{name}")
             folders.append({"name": name, "path": child, "count": store.tree_file_count(child)})
-        files = [_file_json(r) for r in store.list_files(path, sort=sort)]
-        return web.json_response({"path": path, "folders": folders, "files": files})
+        matching = [_file_json(r) for r in store.list_files(path, sort=sort)]
+        matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        page = matching[offset:offset + limit]
+        return web.json_response({
+            "path": path, "folders": folders, "files": page, "total": len(matching),
+            "has_more": offset + limit < len(matching), "offset": offset,
+        })
 
     async def folders(_request):
         return web.json_response({"folders": sorted(store.all_folder_paths())})
 
     async def search(request):
         q = request.query.get("q", "").strip()[:MAX_QUERY]
+        offset, limit, chosen = _page_args(request.query)
         if not q:
-            return web.json_response({"files": []})
-        found = [_file_json(r) for r in store.search(q)[:SEARCH_LIMIT]]
-        return web.json_response({"files": found})
+            return web.json_response({"files": [], "total": 0, "has_more": False})
+        matching = [_file_json(r) for r in store.search(q)[:SEARCH_LIMIT]]
+        matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        page = matching[offset:offset + limit]
+        return web.json_response({"files": page, "total": len(matching),
+                                  "has_more": offset + limit < len(matching), "offset": offset})
 
     async def thumb(request):
         rec = store.get_file(int(request.match_info["id"]))
@@ -174,8 +338,11 @@ def build_web_app(bot, store: Store, username: str,
         token = store.get_or_create_share_token(mid, LINK_HOURS)
         return web.json_response({"url": f"https://t.me/{username}?start=f_{token}"})
 
-    async def _batch(request) -> tuple[list[int], dict] | web.Response:
-        """Read and check the file IDs of a change. Returns (ids, body) or an error response."""
+    async def _batch(request, trashed: bool = False) -> tuple[list[int], dict] | web.Response:
+        """Read and check the file IDs of a change. Returns (ids, body) or an error response.
+
+        With ``trashed`` the files must be in Trash; otherwise they must be live.
+        """
         try:
             body = await request.json()
         except (ValueError, UnicodeDecodeError):
@@ -188,9 +355,272 @@ def build_web_app(bot, store: Store, username: str,
         unique = list(dict.fromkeys(ids))
         for mid in unique:
             rec = store.get_file(mid)
-            if rec is None or rec.get("deleted_at"):
+            if rec is None or bool(rec.get("deleted_at")) != trashed:
                 return _bad("Some files changed. Reopen the drive and try again.", 409)
         return unique, body
+
+    async def _json(request) -> dict | None:
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    def _live_file(mid: int) -> dict | None:
+        rec = store.get_file(mid)
+        return rec if rec is not None and not rec.get("deleted_at") else None
+
+    async def file_details(request):
+        rec = _live_file(int(request.match_info["id"]))
+        if rec is None:
+            return _bad("That file no longer exists.", 404)
+        info = _file_json(rec)
+        info.update({
+            "folder": rec["folder"], "note": rec.get("note") or "",
+            "duration": rec.get("duration"), "size_known": rec.get("file_size") is not None,
+        })
+        return web.json_response(info)
+
+    async def rename_file(request):
+        body = await _json(request)
+        mid = body.get("id") if body else None
+        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+            return _bad("That file no longer exists.", 404)
+        rec = _live_file(mid)
+        name = _clean_name(body.get("name"))
+        if name is None:
+            return _bad("Enter a name without slashes, up to 200 characters.")
+        suffix = Path(rec["filename"]).suffix
+        if suffix and classify_by_extension(name) == "other" and not name.lower().endswith(suffix.lower()):
+            name = _clean_name(name + suffix) or name
+        store.update_file(mid, filename=name)
+        return web.json_response({"name": name})
+
+    async def set_tags(request):
+        body = await _json(request)
+        mid = body.get("id") if body else None
+        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+            return _bad("That file no longer exists.", 404)
+        tags = _clean_tags(body.get("tags"))
+        if tags is None:
+            return _bad("Use up to 20 tags, each up to 30 characters, without commas.")
+        store.set_tags(mid, tags)
+        return web.json_response({"tags": tags})
+
+    async def set_favourite(request):
+        body = await _json(request)
+        mid = body.get("id") if body else None
+        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+            return _bad("That file no longer exists.", 404)
+        on = bool(body.get("on"))
+        store.update_file(mid, favourite=on)
+        return web.json_response({"favourite": on})
+
+    async def set_note(request):
+        body = await _json(request)
+        mid = body.get("id") if body else None
+        if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+            return _bad("That file no longer exists.", 404)
+        note = body.get("note", "")
+        if not isinstance(note, str) or len(note) > 500:
+            return _bad("Notes can be up to 500 characters.")
+        store.update_file(mid, note=note.strip() or None)
+        return web.json_response({"note": note.strip()})
+
+    async def create_folder(request):
+        body = await _json(request)
+        parent = _safe_path(body.get("parent") if body else None)
+        name = _clean_name(body.get("name") if body else None)
+        if parent is None or not store.folder_exists(parent):
+            return _bad("That folder does not exist.", 404)
+        if name is None:
+            return _bad("Enter a folder name without slashes, up to 200 characters.")
+        path = child_path(parent, name)
+        if store.folder_exists(path):
+            return _bad("A folder with that name already exists.", 409)
+        store.create_folder(path)
+        return web.json_response({"path": path})
+
+    async def rename_folder(request):
+        body = await _json(request)
+        path = _safe_path(body.get("path") if body else None)
+        if path is None or path == "Root" or not store.folder_exists(path):
+            return _bad("That folder cannot be renamed.", 404)
+        name = _clean_name(body.get("name"))
+        if name is None:
+            return _bad("Enter a folder name without slashes, up to 200 characters.")
+        try:
+            store.rename_folder(path, child_path(parent_path(path), name))
+        except ValueError as exc:
+            return _bad(str(exc), 409)
+        return web.json_response({"path": child_path(parent_path(path), name)})
+
+    async def trash_folder(request):
+        body = await _json(request)
+        path = _safe_path(body.get("path") if body else None)
+        if path is None or path == "Root" or not store.folder_exists(path):
+            return _bad("That folder cannot be moved to Trash.", 404)
+        return web.json_response({"trashed": len(store.trash_folder_tree(path))})
+
+    async def _fetch_to_cache(rec: dict, path: Path) -> bool:
+        """Download a small video from the Bot API into the cache. False if that fails."""
+        part = path.with_suffix(".part")
+        try:
+            tg_file = await bot.get_file(rec["send_file_id"])
+            data = bytes(await tg_file.download_as_bytearray())
+            VIDEO_CACHE.mkdir(parents=True, exist_ok=True)
+            part.write_bytes(data)
+        except Exception:
+            part.unlink(missing_ok=True)
+            log.warning("could not download video %s", rec["message_id"], exc_info=True)
+            return False
+        part.replace(path)
+        _trim_cache()
+        return True
+
+    async def _fetch_via_mtproto(rec: dict, path: Path) -> bool:
+        """Fetch a larger video through MTProto into the cache. False if that fails."""
+        part = path.with_suffix(".part")
+        try:
+            VIDEO_CACHE.mkdir(parents=True, exist_ok=True)
+            ok = await mtproto.download(rec["message_id"], part, whole=True)
+        except Exception:
+            ok = False
+        if not ok:
+            part.unlink(missing_ok=True)
+            return False
+        part.replace(path)
+        _trim_cache()
+        return True
+
+    async def _download(file_id: str) -> bytes:
+        tg_file = await bot.get_file(file_id)
+        return bytes(await tg_file.download_as_bytearray())
+
+    async def preview(request):
+        rec = _live_file(int(request.match_info["id"]))
+        if rec is None or rec.get("send_kind") not in ("photo", "document"):
+            return _bad("No preview for this file.", 404)
+        mime = "image/jpeg" if rec["send_kind"] == "photo" else mimetypes.guess_type(rec["filename"])[0]
+        if not mime or not mime.startswith("image/"):
+            return _bad("No preview for this file.", 415)
+        if not rec.get("send_file_id") or (rec.get("file_size") or 0) > BOT_DOWNLOAD_LIMIT:
+            return _bad("Too large to preview here. Open it in the chat.", 413)
+        try:
+            data = await _download(rec["send_file_id"])
+        except Exception:
+            return _bad("Could not load the preview. Try again.", 502)
+        return web.Response(body=data, content_type=mime, headers={"Cache-Control": "private, max-age=600"})
+
+    async def stream_token(request):
+        body = await _json(request)
+        mid = body.get("id") if body else None
+        rec = _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
+        if rec is None or rec.get("type") != "video":
+            return _bad("That video no longer exists.", 404)
+        token = make_stream_token(mid, bot_token)
+        return web.json_response({"url": f"/stream/{mid}?t={token}"})
+
+    async def stream(request):
+        mid = int(request.match_info["id"])
+        if not check_stream_token(mid, request.query.get("t", ""), bot_token):
+            return _bad("This play link has expired. Tap Play again.", 403)
+        rec = _live_file(mid)
+        if rec is None or rec.get("type") != "video":
+            return _bad("That video no longer exists.", 404)
+        size = rec.get("file_size")
+        if not size:
+            return _bad("This video cannot be played here.", 404)
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
+        path = _cache_file(mid)
+        if not path.exists():
+            if size <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
+                ok = await _fetch_to_cache(rec, path)
+            elif size <= PLAY_LIMIT and mtproto.enabled():
+                ok = await _fetch_via_mtproto(rec, path)
+            else:
+                return _bad("This video is too large to play here. Open it in the chat.", 413)
+            if not ok:
+                return _bad("Could not load the video. Try again.", 502)
+        # FileResponse serves byte ranges, so seeking reads from the cached copy only.
+        return web.FileResponse(path, headers=headers)
+
+
+    async def timeline(_request):
+        now = datetime.now(IST)
+        quick = []
+        for key in ("t", "w"):
+            title, start, end = bounds_for(key, now)
+            quick.append({"key": key, "label": title, "count": len(store.stored_between(start, end))})
+        months = [{"key": f"m:{month}", "label": datetime.strptime(month, "%Y-%m").strftime("%B %Y"),
+                   "count": count} for month, count in store.stored_months()[:24]]
+        return web.json_response({"quick": quick, "months": months})
+
+    async def timeline_files(request):
+        bounds = bounds_for(request.query.get("key", ""), datetime.now(IST))
+        if bounds is None:
+            return _bad("Unknown period.", 404)
+        title, start, end = bounds
+        offset, limit, chosen = _page_args(request.query)
+        matching = [_file_json(r) for r in store.stored_between(start, end)]
+        matching = [f for f in matching if _matches_filter(f["type"], chosen)]
+        page = matching[offset:offset + limit]
+        return web.json_response({"title": title, "files": page, "total": len(matching),
+                                  "has_more": offset + limit < len(matching), "offset": offset})
+
+    async def storage(request):
+        path = _safe_path(request.query.get("path", "Root"))
+        if path is None:
+            return _bad("Bad folder.")
+        folders = []
+        for name in store.list_subfolders(path):
+            child = normalize_path(f"{path}/{name}")
+            folders.append({"name": name, "path": child, "size": store.tree_size(child),
+                            "count": store.tree_file_count(child)})
+        folders.sort(key=lambda f: f["size"], reverse=True)
+        types = sorted(store.type_sizes(path).items(), key=lambda kv: kv[1], reverse=True)
+        return web.json_response({
+            "path": path, "size": store.tree_size(path), "count": store.tree_file_count(path),
+            "types": [{"type": t, "size": size} for t, size in types], "folders": folders,
+        })
+
+    async def trash_list(_request):
+        items = [{
+            "id": r["message_id"], "name": r["filename"],
+            "folder": r.get("trash_origin") or r["folder"],
+            "deleted_at": r.get("deleted_at"), "size": r.get("file_size"),
+        } for r in store.list_trash()[:500]]
+        return web.json_response({"files": items})
+
+    async def restore(request):
+        checked = await _batch(request, trashed=True)
+        if isinstance(checked, web.Response):
+            return checked
+        ids, _body = checked
+        restored = sum(1 for mid in ids if store.restore_file(mid))
+        return web.json_response({"restored": restored})
+
+    async def shares(_request):
+        files = [{"id": r["message_id"], "name": r["filename"], "expires_at": r.get("share_expires_at"),
+                  "once": bool(r.get("share_once"))} for r in store.active_file_shares()]
+        return web.json_response({"files": files, "folders": store.active_folder_shares()})
+
+    async def revoke_share(request):
+        body = await _json(request)
+        kind = body.get("kind") if body else None
+        if kind == "file":
+            mid = body.get("id")
+            if not isinstance(mid, int) or isinstance(mid, bool) or _live_file(mid) is None:
+                return _bad("That link no longer exists.", 404)
+            store.revoke_share_token(mid)
+        elif kind == "folder":
+            path = _safe_path(body.get("path"))
+            if path is None:
+                return _bad("That link no longer exists.", 404)
+            store.revoke_folder_share(path)
+        else:
+            return _bad("Unknown link type.")
+        return web.json_response({"revoked": True})
 
     async def move(request):
         checked = await _batch(request)
@@ -221,6 +651,24 @@ def build_web_app(bot, store: Store, username: str,
     app.router.add_get("/api/open/{id:\\d+}", open_link)
     app.router.add_post("/api/move", move)
     app.router.add_post("/api/trash", trash)
+    app.router.add_get("/api/file/{id:\\d+}", file_details)
+    app.router.add_post("/api/rename", rename_file)
+    app.router.add_post("/api/tags", set_tags)
+    app.router.add_post("/api/favourite", set_favourite)
+    app.router.add_post("/api/note", set_note)
+    app.router.add_post("/api/folder/create", create_folder)
+    app.router.add_post("/api/folder/rename", rename_folder)
+    app.router.add_post("/api/folder/trash", trash_folder)
+    app.router.add_get("/api/trash", trash_list)
+    app.router.add_get("/api/timeline", timeline)
+    app.router.add_get("/api/timeline/files", timeline_files)
+    app.router.add_get("/api/storage", storage)
+    app.router.add_get("/api/preview/{id:\\d+}", preview)
+    app.router.add_post("/api/stream-token", stream_token)
+    app.router.add_get("/stream/{id:\\d+}", stream)
+    app.router.add_post("/api/restore", restore)
+    app.router.add_get("/api/shares", shares)
+    app.router.add_post("/api/shares/revoke", revoke_share)
     return app
 
 

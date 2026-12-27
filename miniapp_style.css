@@ -17,14 +17,19 @@ input, select, button { font: inherit; color: var(--fg); background: var(--card)
 input { flex: 1; min-width: 0; }
 button { cursor: pointer; }
 button.danger { color: var(--danger); }
-button.on { background: var(--accent); color: #fff; }
-#crumb { font-size: 14px; color: var(--hint); overflow-x: auto; white-space: nowrap; }
+button.on, .chip.on { background: var(--accent); color: #fff; }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 2px; }
+.chip { flex: 0 0 auto; border-radius: 16px; padding: 6px 12px; font-size: 13px; }
+.crumb { display: flex; gap: 2px; overflow-x: auto; white-space: nowrap; font-size: 14px; color: var(--hint); }
+.crumb button { background: none; padding: 4px 6px; color: var(--hint); }
+.crumb button:last-child { color: var(--fg); font-weight: 600; }
 main { padding: 10px; }
 h3 { font-size: 13px; color: var(--hint); margin: 12px 0 6px; font-weight: 600; }
 .folders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .folder { background: var(--card); border-radius: 10px; padding: 12px; text-align: left; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.file { background: var(--card); border-radius: 10px; overflow: hidden; text-align: left; padding: 0; position: relative; }
+.file { background: var(--card); border-radius: 10px; overflow: hidden; text-align: left; padding: 0; position: relative;
+        -webkit-touch-callout: none; user-select: none; }
 .file.picked { outline: 3px solid var(--accent); }
 .tick { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 11px;
         background: rgba(0, 0, 0, 0.55); color: #fff; text-align: center; line-height: 22px; font-size: 13px; display: none; }
@@ -34,6 +39,7 @@ h3 { font-size: 13px; color: var(--hint); margin: 12px 0 6px; font-weight: 600; 
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .meta { padding: 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub { color: var(--hint); font-size: 11px; }
+.more { width: 100%; margin-top: 12px; }
 #status { color: var(--hint); font-size: 14px; padding: 16px 0; text-align: center; }
 .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); padding: 10px;
        display: flex; gap: 8px; align-items: center; }
@@ -42,3 +48,12 @@ h3 { font-size: 13px; color: var(--hint); margin: 12px 0 6px; font-weight: 600; 
 .picker-box { background: var(--bg); width: 100%; max-height: 70vh; padding: 12px; border-radius: 14px 14px 0 0; overflow: auto; }
 .picker-list { display: flex; flex-direction: column; gap: 6px; }
 .picker-list button { text-align: left; }
+.sheet-box h3 { margin-top: 4px; }
+.field { display: flex; gap: 8px; margin: 8px 0; }
+.field input, .field textarea { flex: 1; min-width: 0; }
+textarea { font: inherit; color: var(--fg); background: var(--card); border: 0; border-radius: 8px; padding: 8px; width: 100%; min-height: 70px; }
+.info { color: var(--hint); font-size: 13px; line-height: 1.6; }
+.listrow { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--card); }
+.listrow .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.preview { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 8px; background: #0b0d12; }

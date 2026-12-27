@@ -622,6 +622,21 @@ class Store:
         with self._tx() as c:
             c.execute("DELETE FROM folder_shares WHERE path = ?", (normalize_path(path),))
 
+    def active_file_shares(self) -> list[dict]:
+        """Live files with a share link that has not expired, newest link first."""
+        return self._select_files(
+            "deleted_at IS NULL AND share_token IS NOT NULL AND "
+            "(share_expires_at IS NULL OR share_expires_at > ?)",
+            (now_ist_iso(),), "share_expires_at DESC, message_id DESC",
+        )
+
+    def active_folder_shares(self) -> list[dict]:
+        rows = self._query(
+            "SELECT path, expires_at, once FROM folder_shares WHERE expires_at > ? ORDER BY path",
+            (now_ist_iso(),),
+        )
+        return [dict(r) for r in rows]
+
     def count_folder_shares(self) -> int:
         rows = self._query("SELECT COUNT(*) AS n FROM folder_shares WHERE expires_at > ?", (now_ist_iso(),))
         return rows[0]["n"]
