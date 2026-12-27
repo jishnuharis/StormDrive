@@ -83,7 +83,8 @@ def needs_preview(rec: dict) -> bool:
 
 
 async def make_preview(bot, rec: dict, file_id: str) -> bool:
-    data = await preview_image(bot, file_id, rec.get("file_size"), effective_type(rec))
+    data = await preview_image(bot, file_id, rec.get("file_size"), effective_type(rec),
+                               rec.get("message_id"))
     if data is None:
         return False
     _save_source(_source_path(rec), data)

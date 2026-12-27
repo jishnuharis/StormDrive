@@ -257,6 +257,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/disk: disk and archive report\n"
         "/joinme: invite link for the archive group\n"
         "/backfill: fill in thumbnails and sizes for files stored by older versions\n"
+        "/check: list files missing from the archive group\n"
         "/cancel: cancel the current prompt\n\n"
         "Tags and notes are on each file. Pin and share folders from Folder options.\n"
         "Send files while in Store mode to save them to the open folder. "

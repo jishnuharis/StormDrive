@@ -7,10 +7,10 @@ import shutil
 from datetime import datetime
 
 from telegram import BotCommand, Update
-from telegram.ext import Application, ChatMemberHandler, CommandHandler
+from telegram.ext import Application, ChatMemberHandler, CommandHandler, filters
 
 import archive
-from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON
+from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
 from handlers import build_handlers
 from migrate import migrate_from_json
 from store import Store
@@ -59,6 +59,7 @@ async def post_init(app: Application) -> None:
         BotCommand("restore", "Restore from a backup file"),
         BotCommand("joinme", "Invite link for the archive group"),
         BotCommand("backfill", "Fill in details for older files"),
+        BotCommand("check", "Find files missing from the archive"),
         BotCommand("cancel", "Cancel the current prompt"),
         BotCommand("help", "Help"),
     ])
@@ -76,10 +77,12 @@ def main() -> None:
     app.bot_data["store"] = store
     for handler in build_handlers():
         app.add_handler(handler)
-    app.add_handler(CommandHandler("backup", archive.backup_command))
-    app.add_handler(CommandHandler("restore", archive.restore_command))
-    app.add_handler(CommandHandler("joinme", archive.joinme_command))
-    app.add_handler(CommandHandler("backfill", archive.backfill_command))
+    owner = filters.User(OWNER_ID)
+    app.add_handler(CommandHandler("backup", archive.backup_command, filters=owner))
+    app.add_handler(CommandHandler("restore", archive.restore_command, filters=owner))
+    app.add_handler(CommandHandler("joinme", archive.joinme_command, filters=owner))
+    app.add_handler(CommandHandler("backfill", archive.backfill_command, filters=owner))
+    app.add_handler(CommandHandler("check", archive.check_command, filters=owner))
     app.add_handler(ChatMemberHandler(archive.protect_archive_group, ChatMemberHandler.CHAT_MEMBER))
     archive.register_jobs(app)
     log.info("StormDrive started at %s", datetime.now(IST).isoformat(timespec="seconds"))

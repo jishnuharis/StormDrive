@@ -28,6 +28,9 @@ def _required(name: str) -> str:
 BOT_TOKEN = _required("BOT_TOKEN")
 ARCHIVE_CHAT_ID = int(_required("ARCHIVE_CHAT_ID"))
 OWNER_ID = int(_required("OWNER_ID"))
+# Optional, from my.telegram.org: previews for videos over 20 MB.
+API_ID = int(os.environ.get("API_ID", "").strip() or 0)
+API_HASH = os.environ.get("API_HASH", "").strip()
 
 
 def _resolve_db_path() -> tuple[Path, Path | None]:

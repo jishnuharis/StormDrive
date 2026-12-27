@@ -567,18 +567,29 @@ async def _run_to_end(*command: str) -> bytes:
     return out
 
 
-async def preview_image(bot, file_id: str, file_size: int | None, file_type: str) -> bytes | None:
+async def preview_image(bot, file_id: str, file_size: int | None, file_type: str,
+                        message_id: int | None = None) -> bytes | None:
     """A video frame, a song's cover art or a PDF's first page.
 
-    None if the file is too large to download or has nothing to show.
+    Files over the Bot API limit are fetched over MTProto when it is set up.
+    None if the file cannot be downloaded or has nothing to show.
     """
-    if file_size and file_size > VIDEO_DOWNLOAD_LIMIT:
-        return None
+    large = bool(file_size and file_size > VIDEO_DOWNLOAD_LIMIT)
     try:
-        tg_file = await bot.get_file(file_id)
+        if large:
+            import mtproto  # imported here: it needs the bot's configuration
+
+            if message_id is None or not mtproto.enabled():
+                return None
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "file"
-            await tg_file.download_to_drive(source)
+            if large:
+                fetch = mtproto.download(message_id, source, whole=file_type == "document")
+                if not await asyncio.wait_for(fetch, 180):
+                    return None
+            else:
+                tg_file = await bot.get_file(file_id)
+                await tg_file.download_to_drive(source)
             if file_type == "document":
                 page = Path(tmp) / "page"
                 await _run_to_end("pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
@@ -13,6 +14,7 @@ from pathlib import Path
 import psutil
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus
+from telegram.error import RetryAfter
 from telegram.ext import ContextTypes
 
 from cards import make_preview, needs_preview
@@ -390,6 +392,82 @@ async def protect_archive_group(update: Update, context: ContextTypes.DEFAULT_TY
         )
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------------------
+# /check: list records whose archive message is gone (reports only, changes nothing)
+# ---------------------------------------------------------------------------
+
+_MISSING_ERRORS = ("message to forward not found", "message to copy not found", "message_id_invalid")
+_check_task: asyncio.Task | None = None
+
+
+async def _message_state(bot, mid: int) -> str:
+    """"ok", "missing" or "unknown" for one archive message."""
+    for _ in range(5):
+        try:
+            copied = await bot.forward_message(
+                chat_id=OWNER_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid,
+                disable_notification=True,
+            )
+        except RetryAfter as exc:
+            wait = exc.retry_after
+            await asyncio.sleep(getattr(wait, "total_seconds", lambda: wait)() + 1)
+            continue
+        except Exception as exc:
+            return "missing" if any(e in str(exc).lower() for e in _MISSING_ERRORS) else "unknown"
+        try:
+            await bot.delete_message(chat_id=OWNER_ID, message_id=copied.message_id)
+        except Exception:
+            pass
+        return "ok"
+    return "unknown"
+
+
+async def _run_check(bot, store: Store, progress) -> None:
+    records = store.all_files(include_trashed=True)
+    missing, working, unknown = [], set(), 0
+    for number, rec in enumerate(records, start=1):
+        state = await _message_state(bot, rec["message_id"])
+        if state == "ok":
+            working.add(rec.get("file_unique_id"))
+        elif state == "missing":
+            missing.append(rec)
+        else:
+            unknown += 1
+        if number % 25 == 0:
+            try:
+                await progress.edit_text(f"⏳ Checked {number}/{len(records)}...")
+            except Exception:
+                pass
+    summary = f"Checked {len(records)} file(s): {len(missing)} missing, {unknown} could not be checked."
+    await progress.edit_text(summary)
+    working.discard(None)
+    lines = []
+    for rec in missing:
+        note = " (in Trash)" if rec.get("deleted_at") else ""
+        if rec.get("file_unique_id") in working:
+            note += " (another copy works)"
+        lines.append(f"• {rec['folder']}/{rec['filename']}{note}")
+    text = ""
+    for line in lines:
+        if len(text) + len(line) > 3500:
+            await bot.send_message(OWNER_ID, text)
+            text = ""
+        text += line[:300] + "\n"
+    if text:
+        await bot.send_message(OWNER_ID, text)
+
+
+async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    global _check_task
+    if _check_task is not None and not _check_task.done():
+        await update.message.reply_text("⏳ A check is already running.")
+        return
+    store: Store = context.bot_data["store"]
+    progress = await update.message.reply_text("⏳ Checking the archive. Nothing will be changed.")
+    # In the background, so the menus keep working.
+    _check_task = asyncio.create_task(_run_check(context.bot, store, progress))
 
 
 # ---------------------------------------------------------------------------

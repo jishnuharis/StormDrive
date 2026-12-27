@@ -6,3 +6,5 @@ __pycache__
 *.sqlite-*
 *.json
 .pytest_cache
+
+*.session*

@@ -7,3 +7,5 @@ __pycache__/
 *.pre-sqlite.bak.json
 thumbs/
 backups/
+
+*.session*

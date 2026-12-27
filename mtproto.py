@@ -1,0 +1,73 @@
+"""Download large archive files over MTProto (Telethon).
+
+The standard Bot API only lets a bot download 20 MB. MTProto has no such limit
+and works in ranges, so a video preview needs just the start and end of the file.
+Optional: without API_ID and API_HASH this module stays off.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+
+from config import API_HASH, API_ID, ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR
+
+log = logging.getLogger(__name__)
+
+CHUNK = 512 * 1024
+EDGE = 16 * CHUNK  # 8 MB from each end
+WHOLE_LIMIT = 100 * 1024 * 1024  # PDFs need the whole file
+
+_client = None
+_lock = asyncio.Lock()
+
+
+def enabled() -> bool:
+    return bool(API_ID and API_HASH)
+
+
+async def _get_client():
+    global _client
+    async with _lock:
+        if _client is None:
+            from telethon import TelegramClient
+
+            # Updates stay with the Bot API side of the bot.
+            client = TelegramClient(str(DATA_DIR / "telethon"), API_ID, API_HASH, receive_updates=False)
+            await client.start(bot_token=BOT_TOKEN)
+            _client = client
+    return _client
+
+
+async def _fetch_range(client, media, out, start: int, end: int, size: int) -> None:
+    out.seek(start)
+    chunks = -(-(end - start) // CHUNK)
+    async for chunk in client.iter_download(
+            media, offset=start, limit=chunks, request_size=CHUNK, file_size=size):
+        out.write(chunk)
+
+
+async def download(message_id: int, target: Path, whole: bool = False) -> bool:
+    """Save an archive file to ``target``. Unless ``whole``, the middle is left empty."""
+    from telethon import utils
+    from telethon.tl import types
+
+    client = await _get_client()
+    peer_id, peer_type = utils.resolve_id(ARCHIVE_CHAT_ID)
+    peer = await client.get_input_entity(peer_type(peer_id))
+    message = await client.get_messages(peer, ids=message_id)
+    if message is None or message.file is None or not isinstance(message.media, types.MessageMediaDocument):
+        return False
+    size = message.file.size
+    if whole and size > WHOLE_LIMIT:
+        return False
+    with open(target, "wb") as out:
+        if whole or size <= 2 * EDGE:
+            await _fetch_range(client, message.media, out, 0, size, size)
+        else:
+            await _fetch_range(client, message.media, out, 0, EDGE, size)
+            # Offsets must be a multiple of the request size.
+            tail = (size - EDGE) // CHUNK * CHUNK
+            await _fetch_range(client, message.media, out, tail, size, size)
+    return True

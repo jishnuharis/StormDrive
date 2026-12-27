@@ -46,6 +46,7 @@ Configuration is through environment variables.
 | `ARCHIVE_CHAT_ID` | yes | Numeric ID of the archive group (a negative number) |
 | `OWNER_ID` | yes | Your Telegram user ID. The only user who can operate the bot |
 | `DB_PATH` | no | SQLite database path. Default `stormdrive.sqlite` |
+| `API_ID`, `API_HASH` | no | From [my.telegram.org](https://my.telegram.org). Enables previews for videos over 20 MB |
 
 If `DB_PATH` ends in `.json` (the old format), the bot imports it into a sibling `.sqlite` file on startup. The original JSON file is copied to a `.pre-sqlite.bak.json` backup and is not modified.
 
