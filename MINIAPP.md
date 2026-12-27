@@ -3,7 +3,7 @@
 Developer notes. For features and setup, see the [README](README.md#mini-app).
 
 ## Files
-`miniapp.py` starts the web server, `web/` holds the API, and `miniapp_page.html`, `miniapp_app.js`
+`miniapp.py` starts the web server, `web/` holds the API, and `miniapp_page.html`, `miniapp_js/`
 and `miniapp_style.css` are the page. PDF.js and the fonts are served from this repository.
 
 ## Screens
@@ -12,7 +12,7 @@ and Back goes up one level before closing. Cards inside full screens open files 
 
 ## Visitors
 The page asks `GET /api/me` first. A 401 shows only the About screen. The About text and contact
-details are the `ABOUT` and `CREATOR` constants in `miniapp_app.js`; forks should change them.
+details are the `ABOUT` and `CREATOR` constants in `miniapp_js/8-about.js`; forks should change them.
 
 ## Database
 The Mini App adds three tables, created automatically: `opened`, `ended_shares`, `upload_log`.

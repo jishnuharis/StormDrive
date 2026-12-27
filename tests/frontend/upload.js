@@ -2,7 +2,7 @@
 const http=require("http"),fs=require("fs"),os=require("os"),path=require("path"),assert=require("assert"),chromium=require("@sparticuz/chromium"),pp=require("puppeteer-core");
 const root=path.join(__dirname,"../../"),sent=[],uploads=[];
 const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}
 const json=(c,d)=>{r.statusCode=c;r.setHeader("content-type","application/json");r.end(JSON.stringify(d))};
 // The resumable routes: start, status, chunk, finish. The first "c.txt" is reported as already stored.
 if(u==="/api/upload/start"){let body="";q.on("data",d=>body+=d);q.on("end",()=>{const {name,size}=JSON.parse(body),id=String(uploads.push({name,size,received:0})-1);json(200,{id,received:0,size})});return}

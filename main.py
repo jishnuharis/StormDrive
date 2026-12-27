@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from errors import friendly
 import logging
 import os
 import shutil
@@ -105,6 +106,15 @@ async def post_init(app: Application) -> None:
     await miniapp.start(app)
 
 
+async def on_error(update, context) -> None:
+    log.error("unhandled error", exc_info=context.error)
+    if isinstance(update, Update) and update.effective_user and update.effective_user.id == OWNER_ID:
+        try:
+            await context.bot.send_message(OWNER_ID, f"⚠️ {friendly(context.error)}")
+        except Exception:
+            log.warning("could not report an error", exc_info=True)
+
+
 def main() -> None:
     store = build_store()
     app = (
@@ -116,6 +126,7 @@ def main() -> None:
         .build()
     )
     app.bot_data["store"] = store
+    app.add_error_handler(on_error)
     for handler in build_handlers():
         app.add_handler(handler)
     owner = filters.User(OWNER_ID)

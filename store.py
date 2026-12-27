@@ -7,6 +7,8 @@ Every public method is safe to call from concurrent handlers: writes run in
 from __future__ import annotations
 
 import secrets
+import os
+import shutil
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -99,6 +101,9 @@ class Store:
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
+        self._open()
+
+    def _open(self) -> None:
         self._conn = sqlite3.connect(
             str(self.db_path), check_same_thread=False, isolation_level=None
         )
@@ -155,6 +160,26 @@ class Store:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def replace_database(self, source: Path, keep_as: Path) -> None:
+        """Swap in the database file at ``source``, keeping the current one at ``keep_as``.
+
+        The bot and the Mini App share this object, so it is reopened rather than replaced.
+        """
+        with self._lock:
+            self.snapshot_to(keep_as)
+            self._conn.close()
+            try:
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{self.db_path}{suffix}").unlink(missing_ok=True)
+                os.replace(source, self.db_path)
+                self._open()
+            except Exception:
+                for suffix in ("-wal", "-shm"):
+                    Path(f"{self.db_path}{suffix}").unlink(missing_ok=True)
+                shutil.copy2(keep_as, self.db_path)
+                self._open()
+                raise
 
     def snapshot_to(self, dest: str | Path) -> None:
         dest = Path(dest)

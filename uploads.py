@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from errors import friendly
 import asyncio
 import json
 import logging
@@ -63,6 +64,31 @@ async def _queue_duplicate(ctx, msg, folder: str, existing: dict) -> None:
         InlineKeyboardMarkup([[B("📥 Store all", callback_data="dup:keep"),
                                B("⏭ Skip all", callback_data="dup:skip")]]),
     )
+
+
+def build_record(message_id: int, filename: str, folder: str, file_type: str, kind: str, obj,
+                 file_size: int | None, tags: str | None = None) -> dict:
+    """The database record for a stored file. Chat and Mini App uploads both use this."""
+    thumb = None
+    if kind == "photo":
+        thumb = obj.file_id
+    elif kind in ("video", "document", "audio") and getattr(obj, "thumbnail", None):
+        thumb = obj.thumbnail.file_id
+    return {
+        "message_id": message_id,
+        "filename": filename,
+        "folder": folder,
+        "type": file_type,
+        "stored_at": now_ist_iso(),
+        "file_size": file_size,
+        "favourite": False,
+        "duration": getattr(obj, "duration", None),  # video, audio and voice
+        "thumb_file_id": thumb,
+        "file_unique_id": getattr(obj, "file_unique_id", None),
+        "tags": tags,
+        "send_file_id": obj.file_id,  # lets inline mode send the file without copying it
+        "send_kind": kind,
+    }
 
 
 def _media_of(msg):
@@ -241,9 +267,9 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         copied = await _copy_to_archive(ctx, msg, run)
     except Exception as exc:
         log.warning("could not store a file: %s", exc)
-        store.log_upload(_name_of(msg), folder, getattr(obj, "file_size", None), "failed", str(exc)[:200])
+        store.log_upload(_name_of(msg), folder, getattr(obj, "file_size", None), "failed", friendly(exc))
         if run is None:
-            await msg.reply_text(f"⚠️ Could not store that file: {exc}")
+            await msg.reply_text(f"⚠️ Could not store that file. {friendly(exc)}")
         else:
             run["failed"].append(_name_of(msg))
         return
@@ -271,30 +297,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
     elif kind == "sticker":
         filename = filename or f"sticker_{copied.message_id}{obj.emoji or ''}"
 
-    thumb = None
-    duration = getattr(obj, "duration", None)  # video, audio and voice
-    if kind == "video":
-        thumb = obj.thumbnail.file_id if obj.thumbnail else None
-    elif kind in ("document", "audio") and obj.thumbnail:
-        thumb = obj.thumbnail.file_id
-    elif kind == "photo":
-        thumb = obj.file_id
-
-    rec = {
-        "message_id": copied.message_id,
-        "filename": filename,
-        "folder": folder,
-        "type": file_type,
-        "stored_at": now_ist_iso(),
-        "file_size": getattr(obj, "file_size", None),
-        "favourite": False,
-        "duration": duration,
-        "thumb_file_id": thumb,
-        "file_unique_id": unique,
-        "tags": ",".join(tags) or None,
-        "send_file_id": obj.file_id,  # lets inline mode send the file without copying it
-        "send_kind": kind,
-    }
+    rec = build_record(copied.message_id, filename, folder, file_type, kind, obj,
+                       getattr(obj, "file_size", None), ",".join(tags) or None)
     if folder == INBOX and shortcut_folder is None:
         target = route_inbox(filename, file_type)
         if target is not None:

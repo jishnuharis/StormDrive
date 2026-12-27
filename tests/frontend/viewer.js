@@ -4,7 +4,7 @@ const root=path.join(__dirname,"../../");
 const files=[["photo",1],["photo",2],["audio",3]].map(([type,id])=>({id,type,name:"f"+id,size:1,tags:[],stored_at:"2026-01-01",folder:"Root",note:""}));
 const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAMgAAADICAIAAAAiOjnJAAABfElEQVR4nO3SQQkAMAzAwPo33Yk4KINTkFfm7UDmdwBvGYsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixiLGIsYixgF2Gf0BjzRz1MAAAAASUVORK5CYII=","base64");
 const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}
 if(u.startsWith("/api/preview")){r.setHeader("content-type","image/png");return r.end(png)}
 if(u.startsWith("/stream/"))return r.end("x");
 r.setHeader("content-type","application/json");const m=u.match(/^\/api\/file\/(\d+)/);

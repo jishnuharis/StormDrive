@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 HERE = Path(__file__).resolve().parent.parent
 STATIC = {
     "/": ("miniapp_page.html", "text/html; charset=utf-8"),
-    "/app.js": ("miniapp_app.js", "text/javascript; charset=utf-8"),
+    "/app.js": ("miniapp_js", "text/javascript; charset=utf-8"),
     "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
     "/preview.png": ("preview.png", "image/png"),
     "/fonts/code.woff2": ("fonts/code.woff2", "font/woff2"),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dbthread import db
+from errors import friendly
 
 import asyncio
 import logging
@@ -117,8 +118,9 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
                 chat_id=OWNER_ID, document=fh, filename=snap.name,
                 caption=f"🗄 Daily backup: {count} file(s). Trash purged: {removed}. {off_site}".rstrip(". ") + ".",
             )
-    except Exception:
+    except Exception as exc:
         log.exception("daily job failed")
+        await notify_owner(context.bot, f"⚠️ The daily backup failed.\n{friendly(exc)}\nSend /backup to try again.")
 
 
 async def send_backup(bot, store: Store, label: str, caption: str) -> None:
@@ -126,6 +128,19 @@ async def send_backup(bot, store: Store, label: str, caption: str) -> None:
     snap = await db(make_snapshot, store, label)
     with open(snap, "rb") as fh:
         await bot.send_document(chat_id=OWNER_ID, document=fh, filename=snap.name, caption=caption)
+
+
+async def notify_owner(bot, text: str, waits: tuple[int, ...] = (5, 30, 120)) -> bool:
+    """Send the owner a warning, trying again while Telegram cannot be reached."""
+    for wait in (*waits, None):
+        try:
+            await bot.send_message(OWNER_ID, text)
+            return True
+        except Exception:
+            if wait is None:
+                log.exception("could not warn the owner")
+                return False
+            await asyncio.sleep(wait)
 
 
 async def catch_up_job(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -137,8 +152,9 @@ async def catch_up_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     try:
         await send_backup(context.bot, store, "auto", f"🗄 Catch-up backup: {count} file(s).")
-    except Exception:
+    except Exception as exc:
         log.exception("catch-up backup failed")
+        await notify_owner(context.bot, f"⚠️ The catch-up backup failed.\n{friendly(exc)}\nSend /backup to try again.")
 
 
 def register_jobs(app) -> None:
@@ -159,14 +175,18 @@ async def startup_notices(app) -> None:
 # ---------------------------------------------------------------------------
 
 async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    store: Store = context.bot_data["store"]
-    snap = await db(make_snapshot, store, "manual")
-    count, _ = await db(store.totals)
-    with open(snap, "rb") as fh:
-        await update.message.reply_document(
-            document=fh, filename=snap.name,
-            caption=f"🗄 Manual backup: {count} file(s). Reply to this file with /restore to restore it.",
-        )
+    try:
+        store: Store = context.bot_data["store"]
+        snap = await db(make_snapshot, store, "manual")
+        count, _ = await db(store.totals)
+        with open(snap, "rb") as fh:
+            await update.message.reply_document(
+                document=fh, filename=snap.name,
+                caption=f"🗄 Manual backup: {count} file(s). Reply to this file with /restore to restore it.",
+            )
+    except Exception as exc:
+        log.exception("manual backup failed")
+        await notify_owner(context.bot, f"⚠️ The backup failed.\n{friendly(exc)}\nSend /backup to try again.")
 
 
 async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -204,24 +224,22 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if not _is_valid_sqlite(staging):
             raise ValueError("the file is not a valid StormDrive database")
     except Exception as exc:
-        await status.edit_text(f"Could not restore that file: {exc}")
+        await status.edit_text(f"⚠️ Could not restore that file.\n{friendly(exc)}")
         for p in (staging, staging.with_suffix(".download")):
             if p.exists():
                 p.unlink()
         return
 
-    old: Store = context.bot_data["store"]
-    old.close()
+    store: Store = context.bot_data["store"]
     pre = BACKUP_DIR / f"stormdrive-pre-restore-{_stamp()}.sqlite"
-    if DB_FILE.exists():
-        shutil.copy2(DB_FILE, pre)
-    for suffix in ("-wal", "-shm"):
-        side = Path(str(DB_FILE) + suffix)
-        if side.exists():
-            side.unlink()
-    os.replace(staging, DB_FILE)
-    context.bot_data["store"] = Store(DB_FILE)
-    count, _ = context.bot_data["store"].totals()
+    try:
+        await db(store.replace_database, staging, pre)
+    except Exception as exc:
+        log.exception("restore failed")
+        staging.unlink(missing_ok=True)
+        await status.edit_text(f"⚠️ Could not restore that file. Your drive is unchanged.\n{friendly(exc)}")
+        return
+    count, _ = store.totals()
     await status.edit_text(
         f"✅ Restored {count} file(s). The previous database is saved as {pre.name}."
     )
@@ -359,10 +377,9 @@ async def joinme_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         link = await _create_invite(bot)
     except Exception as exc:
         log.warning("could not create an invite link", exc_info=True)
-        if isinstance(exc, NetworkError) and not isinstance(exc, BadRequest):
-            hint = "Telegram could not be reached. Send /joinme again in a minute."
-        else:
-            hint = f"{exc}\nCheck that the bot is an admin of the archive group and can invite users."
+        hint = friendly(exc)
+        if isinstance(exc, BadRequest):
+            hint += "\nCheck that the bot is an admin of the archive group and can invite users."
         await update.message.reply_text(f"⚠️ Could not create an invite link.\n{hint}")
         return
     await update.message.reply_text(

@@ -41,7 +41,7 @@ multidict==7.3.0
     #   yarl
 packaging==26.4
     # via pytest
-pillow==11.3.0
+pillow==13.0.0
     # via -r requirements.txt
 pluggy==1.7.0
     # via pytest

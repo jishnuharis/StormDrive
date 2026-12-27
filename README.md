@@ -36,7 +36,7 @@ Only the owner can use the drive; a visitor to the Mini App sees just the About 
 
 ## Requirements
 
-- Python 3.10 or newer (the Docker image uses 3.12)
+- Python 3.11 or newer (the Docker image uses 3.12)
 - A bot token from [@BotFather](https://t.me/BotFather)
 - A private Telegram group to act as the archive, with the bot added as an admin
 - `libmagic` on the system, for detecting file types from their content. Without it, documents with unknown extensions are stored as "other" and the owner gets a notice on startup.

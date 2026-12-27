@@ -11,8 +11,7 @@ from dbthread import db as _db
 from cards import make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID
 from media import TIMED_TYPES, classify_by_extension, effective_type, probe_duration
-from store import now_ist_iso
-from uploads import _media_of
+from uploads import _media_of, build_record
 
 from web.common import (
     log,
@@ -57,16 +56,7 @@ def register(app: web.Application, ctx: Context) -> None:
                 note = f"Already stored as {dups[0]['filename']} in {dups[0]['folder']}."
                 await _db(store.log_upload, name, folder, len(data), "duplicate", note)
                 return _bad(note, 409)
-            thumb_obj = getattr(obj, "thumbnail", None)
-            file_type = classify_by_extension(name)
-            rec = {
-                "message_id": msg.message_id, "filename": name, "folder": folder,
-                "type": file_type, "stored_at": now_ist_iso(), "file_size": len(data),
-                "duration": getattr(obj, "duration", None),
-                "thumb_file_id": thumb_obj.file_id if thumb_obj else None,
-                "file_unique_id": obj.file_unique_id,
-                "send_file_id": obj.file_id, "send_kind": kind,
-            }
+            rec = build_record(msg.message_id, name, folder, classify_by_extension(name), kind, obj, len(data))
             # Telegram reports no length for a file sent as a document.
             if rec["duration"] is None and effective_type(rec) in TIMED_TYPES:
                 rec["duration"] = await probe_duration(data)

@@ -24,7 +24,7 @@ jobs:
       - name: Python tests
         run: pytest -q
       - name: Check front-end syntax
-        run: node --check miniapp_app.js
+        run: cat miniapp_js/*.js | node --check -
 
   frontend:
     runs-on: ubuntu-latest

@@ -3,7 +3,7 @@ const http=require("http"),fs=require("fs"),path=require("path"),assert=require(
 const root=path.join(__dirname,"../../"),asked=[];
 const files=[1,2].map(id=>({id,type:"audio",name:`song${id}.mp3`,size:1,tags:[],stored_at:"2026-01-01",folder:"Root",note:""}));
 const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}if(u.startsWith("/stream/"))return r.end("x");
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}if(u.startsWith("/stream/"))return r.end("x");
 r.setHeader("content-type","application/json");const m=u.match(/^\/api\/file\/(\d)/);
 if(u==="/api/stream-token"){let body="";q.on("data",d=>body+=d);return q.on("end",()=>{asked.push(JSON.parse(body).id);r.end('{"url":"/stream/1"}')})}
 r.end(JSON.stringify(m?files[m[1]-1]:{files,folders:[],pins:[],opened:[],total:2,count:2,size:2,folder_count:0,types:[]}))});

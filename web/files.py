@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from errors import friendly
 from pathlib import Path
 from aiohttp import web
 from telegram.error import TelegramError
@@ -210,7 +211,7 @@ def register(app: web.Application, ctx: Context) -> None:
             await send_backup(bot, store, "manual", "Manual backup from the mini app.")
         except Exception as e:  # noqa: BLE001 - report any failure to the page
             log.exception("manual backup failed")
-            return _bad(f"Backup failed: {e}", 502)
+            return _bad(f"Backup failed. {friendly(e)}", 502)
         return web.json_response({"ok": True, "backups": [{"status": s, "age": a} for s, a in zip(backup_health(), backup_ages())]})
 
     app.router.add_post("/api/move", move)

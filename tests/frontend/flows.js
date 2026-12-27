@@ -59,7 +59,7 @@ const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];r.setHeader("Con
  if(u.startsWith("/api/upload"))return fakeUpload(q,r,u);
  if(u==="/fake.mp4"){r.setHeader("content-type","video/mp4");return r.end(Buffer.alloc(16))}
  const m={"/":"miniapp_page.html","/app.js":"miniapp_app.js","/app.css":"miniapp_style.css"}[u]||(u==="/fonts/code.woff2"?"fonts/code.woff2":u.startsWith("/fonts/")?"fonts/inter-latin-"+u.slice(7,-6).replace("inter-","")+"-normal.woff2":null);
- if(m){r.setHeader("content-type",mime["."+m.split(".").pop()]||"text/html");return r.end(fs.readFileSync(D+"/"+m))}
+ if(m){r.setHeader("content-type",mime["."+m.split(".").pop()]||"text/html");return r.end(m==="miniapp_app.js"?require("./appjs.cjs")(D):fs.readFileSync(D+"/"+m))}
  r.setHeader("content-type","application/json");r.end(JSON.stringify(data(q.url)))}).listen(8772);
 const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
 (async()=>{

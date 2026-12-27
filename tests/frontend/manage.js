@@ -3,7 +3,7 @@ const http=require("http"),fs=require("fs"),path=require("path"),assert=require(
 const root=path.join(__dirname,"../../");
 const copy=(id,stored_at)=>({id,name:"x",folder:"Root",size:5,type:"document",tags:[],stored_at});
 const srv=http.createServer((q,r)=>{const u=q.url.split("?")[0];const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}
 r.setHeader("content-type","application/json");r.end(JSON.stringify(u==="/api/duplicates"?{groups:[[copy(1,"2026-01-01"),copy(2,"2026-02-01")]]}:u==="/api/shares"?{files:[{id:1,name:"x",url:"https://t.me/b?start=f_1",once:true}],folders:[]}:{files:[],folders:[],pins:[],opened:[],ended:[],expired:[],backups:[],total:0,count:0,size:0,folder_count:0,types:[]}))});
 srv.listen(0,async()=>{const b=await pp.launch({args:chromium.args,executablePath:await chromium.executablePath(),headless:true});
 try{const p=await b.newPage();const errs=[];p.on("pageerror",e=>errs.push(e.message));await p.setRequestInterception(true);p.on("request",r=>r.url().includes("telegram.org")?r.respond({contentType:"text/javascript",body:'window.Telegram={WebApp:{initData:"x",initDataUnsafe:{},ready(){},expand(){}}}'}):r.continue());

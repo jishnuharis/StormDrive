@@ -89,7 +89,11 @@ def build_web_app(bot, store: Store, username: str,
 
     async def static(request):
         name, ctype = STATIC[request.path]
-        body = (HERE / name).read_bytes()
+        source = HERE / name
+        if source.is_dir():  # the script is kept in parts, joined in name order
+            body = b"".join(part.read_bytes() for part in sorted(source.glob("*.js")))
+        else:
+            body = source.read_bytes()
         if name.endswith(".html"):  # link previews need a full address for the picture
             public = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
             body = body.replace(b"__PUBLIC_URL__", html.escape(public).encode())

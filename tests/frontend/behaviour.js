@@ -3,7 +3,7 @@ const http=require("http"),fs=require("fs"),path=require("path"),assert=require(
 const root=path.join(__dirname,"../../");
 const file=(id,name)=>({id,name,type:"document",size:1,tags:[],stored_at:"2026-01-01",folder:"Root"});
 const srv=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u.pathname];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}
 const term=u.searchParams.get("q");const files=term?[file(2,term)]:[file(1,"a"),file(3,"b")];
 setTimeout(()=>{r.setHeader("content-type","application/json");r.end(JSON.stringify({files,folders:[],pins:[],opened:[],total:files.length}))},term==="slow"?900:0)});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));

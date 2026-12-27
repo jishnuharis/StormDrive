@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from errors import friendly
 from dbthread import db
 
 import logging
@@ -246,7 +247,8 @@ async def _cb_get(context, query, chat_id, uid, st, data) -> None:
         await context.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
         await query.answer("📤 Sent.")
     except Exception as exc:
-        await query.answer(f"⚠️ Could not send: {exc}"[:190], show_alert=True)
+        log.warning("could not send %s", mid, exc_info=True)
+        await query.answer(f"⚠️ Could not send. {friendly(exc)}"[:190], show_alert=True)
     return
 
 

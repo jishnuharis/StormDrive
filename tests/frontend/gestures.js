@@ -2,7 +2,7 @@
 const http=require("http"),fs=require("fs"),path=require("path"),assert=require("assert"),chromium=require("@sparticuz/chromium"),pp=require("puppeteer-core");
 const root=path.join(__dirname,"../../"),f={id:1,name:"a.txt",type:"document",size:1,tags:[],stored_at:"2026-01-01"};
 const srv=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const s={"/":["miniapp_page.html","text/html"],"/app.js":["miniapp_app.js","text/javascript"],"/app.css":["miniapp_style.css","text/css"]}[u.pathname];
-if(s){r.setHeader("content-type",s[1]);return r.end(fs.readFileSync(root+s[0]))}
+if(s){r.setHeader("content-type",s[1]);return r.end(s[0]==="miniapp_app.js"?require("./appjs.cjs")(root):fs.readFileSync(root+s[0]))}
 r.setHeader("content-type","application/json");r.end(JSON.stringify({files:[f],folders:u.pathname==="/api/folders"?["Root","Root/College"]:[{name:"College",path:"Root/College",count:0,size:0}],pins:[],opened:[],total:1}))});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 srv.listen(0,async()=>{const b=await pp.launch({args:chromium.args,executablePath:await chromium.executablePath(),headless:true});

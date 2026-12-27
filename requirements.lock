@@ -35,7 +35,7 @@ multidict==7.3.0
     # via
     #   aiohttp
     #   yarl
-pillow==11.3.0
+pillow==13.0.0
     # via -r requirements.txt
 propcache==0.5.4
     # via
