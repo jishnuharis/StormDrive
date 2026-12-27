@@ -4,32 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>StormDrive</title>
+<link rel="stylesheet" href="/app.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>
-  :root { color-scheme: light dark; --bg: var(--tg-theme-bg-color, #111318); --fg: var(--tg-theme-text-color, #e2e8f0);
-          --hint: var(--tg-theme-hint-color, #94a3b8); --card: var(--tg-theme-secondary-bg-color, #1b2030);
-          --accent: var(--tg-theme-button-color, #6366f1); }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-  header { position: sticky; top: 0; background: var(--bg); padding: 10px; border-bottom: 1px solid var(--card); }
-  .row { display: flex; gap: 8px; align-items: center; }
-  input, select, button { font: inherit; color: var(--fg); background: var(--card); border: 0; border-radius: 8px; padding: 8px; }
-  input { flex: 1; min-width: 0; }
-  button { cursor: pointer; }
-  #crumb { font-size: 14px; color: var(--hint); margin: 6px 0 0; overflow-x: auto; white-space: nowrap; }
-  main { padding: 10px; }
-  h3 { font-size: 13px; color: var(--hint); margin: 12px 0 6px; font-weight: 600; }
-  .folders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .folder { background: var(--card); border-radius: 10px; padding: 12px; text-align: left; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .file { background: var(--card); border-radius: 10px; overflow: hidden; text-align: left; padding: 0; }
-  .thumb { width: 100%; aspect-ratio: 1; background: #0b0d12; display: flex; align-items: center; justify-content: center;
-           color: var(--hint); font-size: 12px; }
-  .thumb img { width: 100%; height: 100%; object-fit: cover; }
-  .meta { padding: 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub { color: var(--hint); font-size: 11px; }
-  #status { color: var(--hint); font-size: 14px; padding: 16px 0; text-align: center; }
-</style>
 </head>
 <body>
 <header>
@@ -41,8 +17,9 @@
       <option value="alpha">A to Z</option>
       <option value="size">Largest</option>
     </select>
+    <button id="select-toggle">Select</button>
   </div>
-  <div class="row" style="margin-top:8px">
+  <div class="row gap-top">
     <button id="up">Up</button>
     <div id="crumb">Root</div>
   </div>
@@ -52,128 +29,22 @@
   <div id="folders-wrap" hidden><h3>Folders</h3><div id="folders" class="folders"></div></div>
   <div id="files-wrap" hidden><h3 id="files-title">Files</h3><div id="files" class="grid"></div></div>
 </main>
-<script>
-const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
-const initData = tg ? tg.initData : "";
-let current = "Root";
-let searchTimer = null;
-const el = (id) => document.getElementById(id);
 
-async function api(url) {
-  const res = await fetch(url, { headers: { "X-Init-Data": initData } });
-  if (!res.ok) throw new Error(res.status === 401 ? "Open this from your bot in Telegram." : "Request failed");
-  return res;
-}
+<div id="bar" class="bar" hidden>
+  <span id="picked">0 selected</span>
+  <button id="move-btn">Move</button>
+  <button id="trash-btn" class="danger">Trash</button>
+  <button id="cancel-btn">Cancel</button>
+</div>
 
-function fmtSize(n) {
-  if (!n) return "";
-  const units = ["B", "KB", "MB", "GB"];
-  let i = 0, v = n;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return v.toFixed(i ? 1 : 0) + " " + units[i];
-}
+<div id="picker" class="picker" hidden>
+  <div class="picker-box">
+    <h3>Move to</h3>
+    <div id="picker-list" class="picker-list"></div>
+    <button id="picker-close">Close</button>
+  </div>
+</div>
 
-function setStatus(text) {
-  el("status").textContent = text;
-  el("status").hidden = !text;
-}
-
-function crumbs(path) {
-  return path.split("/").join(" › ");
-}
-
-async function loadFolder(path) {
-  current = path;
-  el("q").value = "";
-  el("crumb").textContent = crumbs(path);
-  setStatus("Loading...");
-  try {
-    const sort = el("sort").value;
-    const data = await (await api(`/api/folder?path=${encodeURIComponent(path)}&sort=${sort}`)).json();
-    render(data.folders, data.files, `${data.files.length} file(s) here`);
-  } catch (e) { setStatus(e.message); }
-}
-
-async function runSearch(q) {
-  setStatus("Searching...");
-  try {
-    const data = await (await api(`/api/search?q=${encodeURIComponent(q)}`)).json();
-    el("crumb").textContent = `Search: ${q}`;
-    render([], data.files, `${data.files.length} match(es)`);
-  } catch (e) { setStatus(e.message); }
-}
-
-function render(folders, files, title) {
-  const fw = el("folders-wrap"), fl = el("folders");
-  fl.innerHTML = "";
-  folders.forEach((f) => {
-    const b = document.createElement("button");
-    b.className = "folder";
-    b.textContent = `📁 ${f.name} (${f.count})`;
-    b.onclick = () => loadFolder(f.path);
-    fl.appendChild(b);
-  });
-  fw.hidden = folders.length === 0;
-
-  const grid = el("files");
-  grid.innerHTML = "";
-  el("files-title").textContent = title;
-  files.forEach((f) => grid.appendChild(fileCard(f)));
-  el("files-wrap").hidden = files.length === 0;
-  setStatus(folders.length || files.length ? "" : "Nothing here yet.");
-}
-
-function fileCard(f) {
-  const card = document.createElement("button");
-  card.className = "file";
-  const thumb = document.createElement("div");
-  thumb.className = "thumb";
-  thumb.textContent = f.type;
-  card.appendChild(thumb);
-  const meta = document.createElement("div");
-  meta.className = "meta";
-  meta.textContent = f.name;
-  const sub = document.createElement("div");
-  sub.className = "meta sub";
-  sub.textContent = fmtSize(f.size);
-  card.appendChild(meta);
-  card.appendChild(sub);
-  card.onclick = () => openFile(f.id);
-  loadThumb(f.id, thumb);
-  return card;
-}
-
-async function loadThumb(id, holder) {
-  try {
-    const blob = await (await api(`/api/thumb/${id}`)).blob();
-    const img = document.createElement("img");
-    img.src = URL.createObjectURL(blob);
-    holder.textContent = "";
-    holder.appendChild(img);
-  } catch (e) { /* keep the type label */ }
-}
-
-async function openFile(id) {
-  try {
-    const data = await (await api(`/api/open/${id}`)).json();
-    if (tg && tg.openTelegramLink) tg.openTelegramLink(data.url);
-    else window.open(data.url, "_blank");
-  } catch (e) { setStatus(e.message); }
-}
-
-el("up").onclick = () => {
-  if (current !== "Root") loadFolder(current.split("/").slice(0, -1).join("/") || "Root");
-};
-el("sort").onchange = () => { if (!el("q").value) loadFolder(current); };
-el("q").oninput = () => {
-  clearTimeout(searchTimer);
-  const q = el("q").value.trim();
-  searchTimer = setTimeout(() => (q ? runSearch(q) : loadFolder(current)), 300);
-};
-
-if (!initData) setStatus("Open this from your bot in Telegram.");
-else loadFolder("Root");
-</script>
+<script src="/app.js"></script>
 </body>
 </html>

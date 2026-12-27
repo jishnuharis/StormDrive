@@ -1,9 +1,19 @@
-"""Mini App: a read-only view of the drive, opened from inside Telegram.
+"""Mini App: the drive, opened from inside Telegram.
 
 The bot keeps polling as before. A small web server runs in the same process
-on the port Railway provides (``PORT``) and serves one page plus a JSON API.
-Every API call must carry the sign-in data (``initData``) that Telegram signs
-with the bot token, and only ``OWNER_ID`` is let in.
+on the port Railway provides (``PORT``) and serves one page, its script and
+stylesheet, and a JSON API.
+
+Security:
+- Every API call must carry the sign-in data (``initData``) that Telegram signs
+  with the bot token. Only ``OWNER_ID`` is let in, and the data expires after an hour.
+- Changes (move, Trash) are POST requests that must be JSON, so a browser page
+  on another site cannot make them: a cross-site page cannot send the sign-in header.
+- Every response carries a Content-Security-Policy that blocks inline script
+  and styles, and nothing is sent back with CORS, so other sites can't read it.
+- Requests are size-limited, file IDs are checked against the database, and a
+  change may touch at most MAX_BATCH files.
+- Deleting only moves files to Trash, the same as the bot. Permanent deletion stays in the bot.
 
 Files are opened the same way as share links: the page asks the bot for a
 short-lived link, and the bot sends the file when it is opened.
@@ -31,10 +41,28 @@ from store import Store
 
 log = logging.getLogger(__name__)
 
-PAGE = Path(__file__).with_name("miniapp_page.html")
-INIT_DATA_MAX_AGE = 24 * 60 * 60  # seconds
+HERE = Path(__file__).parent
+STATIC = {
+    "/": ("miniapp_page.html", "text/html; charset=utf-8"),
+    "/app.js": ("miniapp_app.js", "text/javascript; charset=utf-8"),
+    "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
+}
+INIT_DATA_MAX_AGE = 60 * 60  # seconds: reopen the drive from the bot after an hour
 LINK_HOURS = 1
 SEARCH_LIMIT = 200
+MAX_QUERY = 200
+MAX_BATCH = 200
+MAX_BODY = 64 * 1024  # bytes
+SORTS = ("newest", "oldest", "alpha", "size")
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
+        "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
 
 
 def verify_init_data(init_data: str, bot_token: str, owner_id: int,
@@ -52,9 +80,9 @@ def verify_init_data(init_data: str, bot_token: str, owner_id: int,
     try:
         auth_date = int(params.get("auth_date", "0"))
         user = json.loads(params.get("user", "{}"))
-    except (ValueError, json.JSONDecodeError):
+    except (ValueError, TypeError, json.JSONDecodeError):
         return False
-    if time.time() - auth_date > max_age:
+    if not isinstance(user, dict) or time.time() - auth_date > max_age:
         return False
     return user.get("id") == owner_id
 
@@ -71,23 +99,47 @@ def _file_json(rec: dict) -> dict:
     }
 
 
+def _bad(message: str, status: int = 400) -> web.Response:
+    return web.json_response({"error": message}, status=status)
+
+
+def _safe_path(raw: str | None) -> str | None:
+    """A folder path from the page, or None if it is not a plain path."""
+    if not isinstance(raw, str) or len(raw) > 300:
+        return None
+    parts = [p for p in raw.split("/") if p]
+    if any(p in (".", "..") for p in parts):
+        return None
+    return normalize_path(raw)
+
+
 def build_web_app(bot, store: Store, username: str,
                   bot_token: str = BOT_TOKEN, owner_id: int = OWNER_ID) -> web.Application:
     @web.middleware
-    async def require_owner(request, handler):
+    async def guard(request, handler):
+        response = None
         if request.path.startswith("/api/"):
             if not verify_init_data(request.headers.get("X-Init-Data", ""), bot_token, owner_id):
-                return web.json_response({"error": "not allowed"}, status=401)
-        return await handler(request)
+                response = _bad("Not allowed. Reopen the drive from your bot.", 401)
+            elif request.method == "POST" and request.content_type != "application/json":
+                response = _bad("Send JSON.", 415)
+        if response is None:
+            response = await handler(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
-    async def page(_request):
-        return web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html",
-                            headers={"Cache-Control": "no-store"})
+    async def static(request):
+        name, ctype = STATIC[request.path]
+        return web.Response(body=(HERE / name).read_bytes(), content_type=ctype.split(";")[0],
+                            charset="utf-8")
 
     async def folder(request):
-        path = normalize_path(request.query.get("path", "Root"))
+        path = _safe_path(request.query.get("path", "Root"))
+        if path is None:
+            return _bad("Bad folder.")
         sort = request.query.get("sort", "newest")
-        if sort not in ("newest", "oldest", "alpha", "size"):
+        if sort not in SORTS:
             sort = "newest"
         folders = []
         for name in store.list_subfolders(path):
@@ -96,8 +148,11 @@ def build_web_app(bot, store: Store, username: str,
         files = [_file_json(r) for r in store.list_files(path, sort=sort)]
         return web.json_response({"path": path, "folders": folders, "files": files})
 
+    async def folders(_request):
+        return web.json_response({"folders": sorted(store.all_folder_paths())})
+
     async def search(request):
-        q = request.query.get("q", "").strip()
+        q = request.query.get("q", "").strip()[:MAX_QUERY]
         if not q:
             return web.json_response({"files": []})
         found = [_file_json(r) for r in store.search(q)[:SEARCH_LIMIT]]
@@ -115,16 +170,57 @@ def build_web_app(bot, store: Store, username: str,
         mid = int(request.match_info["id"])
         rec = store.get_file(mid)
         if rec is None or rec.get("deleted_at"):
-            return web.json_response({"error": "missing"}, status=404)
+            return _bad("That file no longer exists.", 404)
         token = store.get_or_create_share_token(mid, LINK_HOURS)
         return web.json_response({"url": f"https://t.me/{username}?start=f_{token}"})
 
-    app = web.Application(middlewares=[require_owner])
-    app.router.add_get("/", page)
+    async def _batch(request) -> tuple[list[int], dict] | web.Response:
+        """Read and check the file IDs of a change. Returns (ids, body) or an error response."""
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return _bad("Bad request.")
+        ids = body.get("ids") if isinstance(body, dict) else None
+        if not isinstance(ids, list) or not ids or len(ids) > MAX_BATCH:
+            return _bad(f"Choose between 1 and {MAX_BATCH} files.")
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return _bad("Bad file IDs.")
+        unique = list(dict.fromkeys(ids))
+        for mid in unique:
+            rec = store.get_file(mid)
+            if rec is None or rec.get("deleted_at"):
+                return _bad("Some files changed. Reopen the drive and try again.", 409)
+        return unique, body
+
+    async def move(request):
+        checked = await _batch(request)
+        if isinstance(checked, web.Response):
+            return checked
+        ids, body = checked
+        dest = _safe_path(body.get("dest"))
+        if dest is None or not store.folder_exists(dest):
+            return _bad("That folder does not exist.", 404)
+        return web.json_response({"moved": store.move_files(ids, dest)})
+
+    async def trash(request):
+        checked = await _batch(request)
+        if isinstance(checked, web.Response):
+            return checked
+        ids, _body = checked
+        for mid in ids:
+            store.trash_file(mid)
+        return web.json_response({"trashed": len(ids)})
+
+    app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
+    for route in STATIC:
+        app.router.add_get(route, static)
     app.router.add_get("/api/folder", folder)
+    app.router.add_get("/api/folders", folders)
     app.router.add_get("/api/search", search)
     app.router.add_get("/api/thumb/{id:\\d+}", thumb)
     app.router.add_get("/api/open/{id:\\d+}", open_link)
+    app.router.add_post("/api/move", move)
+    app.router.add_post("/api/trash", trash)
     return app
 
 

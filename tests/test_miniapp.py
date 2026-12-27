@@ -14,7 +14,7 @@ TOKEN = "123456:TEST"
 
 def signed_init_data(user_id=42, token=TOKEN, auth_date=None, extra=None):
     params = {
-        "auth_date": str(int(time.time()) if auth_date is None else auth_date),
+        "auth_date": str(int(time.time()) if auth_date is None else int(auth_date)),
         "query_id": "AAH",
         "user": json.dumps({"id": user_id, "first_name": "Smoothie"}),
     }
@@ -126,3 +126,79 @@ def test_page_is_served_without_sign_in(bot_env):
 
     status, html = _run(bot_env, scenario)
     assert status == 200 and "telegram-web-app.js" in html
+
+
+def _post(bot_env, path, payload=None, headers=None, raw=None):
+    async def scenario(client):
+        kwargs = {"headers": headers}
+        if raw is not None:
+            kwargs["data"] = raw
+        else:
+            kwargs["json"] = payload
+        resp = await client.post(path, **kwargs)
+        return resp.status, await resp.json()
+
+    return _run(bot_env, scenario)
+
+
+SIGNED = {"X-Init-Data": signed_init_data()}
+
+
+def test_static_page_and_script_have_security_headers(bot_env):
+    async def scenario(client):
+        page = await client.get("/")
+        script = await client.get("/app.js")
+        return page, script, await script.text()
+
+    page, script, text = _run(bot_env, scenario)
+    assert page.status == 200 and script.status == 200
+    csp = page.headers["Content-Security-Policy"]
+    assert "script-src 'self' https://telegram.org" in csp and "unsafe-inline" not in csp
+    assert page.headers["X-Content-Type-Options"] == "nosniff"
+    assert "Access-Control-Allow-Origin" not in page.headers
+    assert "use strict" in text
+
+
+def test_sign_in_older_than_an_hour_is_refused():
+    from miniapp import verify_init_data
+
+    assert verify_init_data(signed_init_data(auth_date=time.time() - 30 * 60), TOKEN, owner_id=42)
+    assert not verify_init_data(signed_init_data(auth_date=time.time() - 2 * 3600), TOKEN, owner_id=42)
+
+
+def test_move_changes_the_folder_of_selected_files(bot_env):
+    status, body = _post(bot_env, "/api/move", {"ids": [1], "dest": "Root/Work"}, SIGNED)
+    assert status == 200 and body["moved"] == 1
+
+
+def test_move_refuses_missing_folders_and_odd_paths(bot_env):
+    status, _ = _post(bot_env, "/api/move", {"ids": [1], "dest": "Root/Nope"}, SIGNED)
+    assert status == 404
+    status, _ = _post(bot_env, "/api/move", {"ids": [1], "dest": "Root/../Work"}, SIGNED)
+    assert status == 404
+
+
+def test_trash_moves_files_out_of_the_listing(bot_env):
+    async def scenario(client):
+        resp = await client.post("/api/trash", json={"ids": [1, 3]}, headers=SIGNED)
+        trashed = (resp.status, await resp.json())
+        listing = await (await client.get("/api/folder?path=Root", headers=SIGNED)).json()
+        return trashed, listing
+
+    (status, body), listing = _run(bot_env, scenario)
+    assert status == 200 and body["trashed"] == 2
+    assert listing["files"] == []
+
+
+def test_changes_need_sign_in_and_json(bot_env):
+    assert _post(bot_env, "/api/trash", {"ids": [1]}, {})[0] == 401
+    assert _post(bot_env, "/api/trash", raw="ids=1", headers=SIGNED)[0] == 415
+
+
+def test_bad_batches_are_refused(bot_env):
+    assert _post(bot_env, "/api/trash", {"ids": []}, SIGNED)[0] == 400
+    assert _post(bot_env, "/api/trash", {"ids": ["1"]}, SIGNED)[0] == 400
+    assert _post(bot_env, "/api/trash", {"ids": [True]}, SIGNED)[0] == 400
+    assert _post(bot_env, "/api/trash", {"ids": list(range(1000, 1201))}, SIGNED)[0] == 400
+    assert _post(bot_env, "/api/trash", {"ids": [999]}, SIGNED)[0] == 409
+    assert _post(bot_env, "/api/trash", {"nope": 1}, SIGNED)[0] == 400

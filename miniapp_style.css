@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  --bg: var(--tg-theme-bg-color, #111318);
+  --fg: var(--tg-theme-text-color, #e2e8f0);
+  --hint: var(--tg-theme-hint-color, #94a3b8);
+  --card: var(--tg-theme-secondary-bg-color, #1b2030);
+  --accent: var(--tg-theme-button-color, #6366f1);
+  --danger: #ef4444;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); padding-bottom: 72px; }
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 10px; border-bottom: 1px solid var(--card); }
+.row { display: flex; gap: 8px; align-items: center; }
+.gap-top { margin-top: 8px; }
+input, select, button { font: inherit; color: var(--fg); background: var(--card); border: 0; border-radius: 8px; padding: 8px; }
+input { flex: 1; min-width: 0; }
+button { cursor: pointer; }
+button.danger { color: var(--danger); }
+button.on { background: var(--accent); color: #fff; }
+#crumb { font-size: 14px; color: var(--hint); overflow-x: auto; white-space: nowrap; }
+main { padding: 10px; }
+h3 { font-size: 13px; color: var(--hint); margin: 12px 0 6px; font-weight: 600; }
+.folders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.folder { background: var(--card); border-radius: 10px; padding: 12px; text-align: left; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.file { background: var(--card); border-radius: 10px; overflow: hidden; text-align: left; padding: 0; position: relative; }
+.file.picked { outline: 3px solid var(--accent); }
+.tick { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 11px;
+        background: rgba(0, 0, 0, 0.55); color: #fff; text-align: center; line-height: 22px; font-size: 13px; display: none; }
+.file.picked .tick { display: block; background: var(--accent); }
+.thumb { width: 100%; aspect-ratio: 1; background: #0b0d12; display: flex; align-items: center; justify-content: center;
+         color: var(--hint); font-size: 12px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.meta { padding: 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub { color: var(--hint); font-size: 11px; }
+#status { color: var(--hint); font-size: 14px; padding: 16px 0; text-align: center; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); padding: 10px;
+       display: flex; gap: 8px; align-items: center; }
+.bar #picked { flex: 1; font-size: 14px; }
+.picker { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; }
+.picker-box { background: var(--bg); width: 100%; max-height: 70vh; padding: 12px; border-radius: 14px 14px 0 0; overflow: auto; }
+.picker-list { display: flex; flex-direction: column; gap: 6px; }
+.picker-list button { text-align: left; }
