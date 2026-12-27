@@ -49,6 +49,11 @@
     saved: "M6 3h12v18l-6-4-6 4z", more: "M5 12h.01M12 12h.01M19 12h.01", upload: "M12 17V5M6 11l6-6 6 6M5 20h14",
     photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M3 6h13v12H3zM16 10l5-3v10l-5-3", audio: "M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0M20 16a3 3 0 11-6 0 3 3 0 016 0",
     document: "M6 3h8l4 4v14H6zM14 3v5h4M9 13h6M9 17h6",
+    trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", folder: "M3 6h6l2 3h10v11H3z", chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+    link: "M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1",
+    user: "M12 12a4 4 0 100-8 4 4 0 000 8M4 21a8 8 0 0116 0", cloud: "M7 18a5 5 0 010-10 6 6 0 0111.5 1.5A4 4 0 0118 18z",
+    copy: "M9 9h11v11H9zM4 15V4h11", info: "M12 16v-5M12 8h.01M12 3a9 9 0 100 18 9 9 0 000-18",
+    gear: "M12 9a3 3 0 100 6 3 3 0 000-6zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1",
   };
   function svg(tag, attrs) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -66,19 +71,29 @@
       icon("files"), h("span", { text: name }), h("small", { text: detail }));
   }
   // A ring showing what the stored bytes are made of. There is no quota, so no "percent full".
+  const RING = 2 * Math.PI * 40;
+  function donut(parts, total) {
+    const svgNode = svg("svg", { viewBox: "0 0 100 100", class: "donut", role: "img", "aria-label": "Storage by type" });
+    svgNode.append(svg("circle", { cx: 50, cy: 50, r: 40, fill: "none", stroke: "currentColor", "stroke-width": 12, class: "ring-track" }));
+    let offset = 0;
+    parts.forEach((t, i) => {
+      const len = (RING * t.size) / total;
+      svgNode.append(svg("circle", { cx: 50, cy: 50, r: 40, fill: "none", "stroke-width": 12, class: "c" + i,
+        stroke: "currentColor", "stroke-dasharray": `${len} ${RING}`, "stroke-dashoffset": -offset, transform: "rotate(-90 50 50)" }));
+      offset += len;
+    });
+    return svgNode;
+  }
   function hero(stats) {
     const total = stats.types.reduce((n, t) => n + t.size, 0) || 1;
     const top = stats.types.slice(0, 3);
     const rest = total - top.reduce((n, t) => n + t.size, 0);
     if (stats.types.length > 3) top.push({ type: "everything else", size: rest });
-    const bar = h("div", { className: "usage", "aria-hidden": "true" });
-    const legend = top.map((t, i) => {
-      const part = h("i", { className: "c" + i });
-      part.style.width = `${(100 * t.size) / total}%`;
-      bar.append(part);
-      return h("span", {}, h("b", { className: "c" + i, text: "●" }), `${t.type} ${fmtSize(t.size) || "0 B"}`);
-    });
-    return h("div", { className: "hero" }, h("h2", { text: fmtSize(stats.size) || "0 B" }), bar,
+    const legend = top.map((t, i) => h("span", { className: "legend-row" },
+      h("b", { className: "c" + i, text: "●" }), h("span", { text: t.type }), h("small", { text: fmtSize(t.size) || "0 B" })));
+    return h("div", { className: "hero storage-card" },
+      h("div", { className: "donut-wrap" }, donut(top, total),
+        h("div", { className: "donut-total" }, h("b", { text: fmtSize(stats.size) || "0 B" }), h("small", { text: "Total storage" }))),
       h("div", { className: "legend" }, ...legend));
   }
 
@@ -609,7 +624,8 @@
       const playable = ["video", "audio", "music", "voice"].includes(f.type);
       openSheet("File", [
         h("div", { className: "filehead" }, picture,
-          h("div", {}, h("b", { text: f.name }), h("small", { text: `${ext} · ${fmtSize(f.size) || "size unknown"}` }))),
+          h("div", {}, h("b", { text: f.name }), h("small", { text: `${ext} · ${fmtSize(f.size) || "size unknown"}` }),
+            h("div", { className: "tag-row" }, ...f.tags.map((t) => h("span", { className: "tag", text: t })))) ),
         h("div", { className: "tiles" },
           f.type === "photo" || f.type === "image" ? tile("photo", "Preview", () => showPreview(id)) : null,
           playable ? tile("play", "Play", () => playVideo(id, f.type === "video" ? "video" : "audio")) : null,
@@ -816,9 +832,11 @@
     const path = state.path;
     const newInput = h("input", { placeholder: "New folder name", maxlength: "200" });
     const children = [
+      h("div", { className: "sheet-head" }, icon("folder", 28), h("b", { text: "New folder" }),
+        h("small", { text: "Choose a name for the folder" })),
       h("div", { className: "info" }, `Current folder: ${path.split("/").join(" › ")}`),
       h("div", { className: "field" }, newInput,
-        h("button", { text: "Create", on: { click: async () => {
+        h("button", { className: "primary", text: "Create", on: { click: async () => {
           try {
             const data = await postJson("/api/folder/create", { parent: path, name: newInput.value });
             closeSheet();
@@ -959,11 +977,12 @@
         h("div", { className: "label", text: t.type }),
         h("div", { className: "info", text: `${fmtSize(t.size)} (${Math.round((t.size * 100) / total)}%)` })));
       const folders = data.folders.map((f) => h("div", { className: "listrow" },
-        h("div", { className: "label", text: `📁 ${f.name} · ${f.count} file(s)` }),
+        h("div", { className: "label folder-label" }, icon("folder", 18), h("span", { text: `${f.name} · ${f.count} file(s)` })),
         h("div", { className: "info", text: fmtSize(f.size) }),
         h("button", { text: "Open", on: { click: () => { closeSheet(); loadFolder(f.path); } } })));
       openScreen(`Storage: ${data.path.split("/").join(" › ")}`, [
-        h("div", { className: "info", text: `${data.count} file(s), ${fmtSize(data.size) || "0 B"}` }),
+        hero({ size: data.size, types: data.types }),
+        h("div", { className: "info", text: `${data.count} file(s) in this area` }),
         h("h3", { text: "By type" }), ...types,
         h("h3", { text: "By folder" }), ...folders,
       ]);
@@ -1114,7 +1133,7 @@
       pick.value = state.path;
       let chosen = [...files];
       const list = h("div", {});
-      const start = h("button", { text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value) } });
+      const start = h("button", { className: "primary", text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value) } });
       const draw = () => {
         list.replaceChildren(...chosen.map((f) => h("div", { className: "field" },
           h("div", { className: "label", text: `${f.name} · ${fmtSize(f.size) || "0 B"}` }),
@@ -1137,22 +1156,29 @@
   }
 
   function openShareSheet(target) {
-    const once = h("input", { type: "checkbox" });
     const out = h("div", { className: "info" });
-    const make = async (hours) => {
+    const options = [["1", 1, "1 Hour"], ["24", 24, "1 Day"], ["168", 168, "7 Days"], ["once", 24, "One-time access"]];
+    const radios = options.map(([value, hours, label], i) => {
+      const input = h("input", { type: "radio", name: "share-expiry", value, checked: i === 1 });
+      return { input, hours, once: value === "once", row: h("label", { className: "radio-row" }, input, h("span", { text: label })) };
+    });
+    const make = async () => {
+      const choice = radios.find((r) => r.input.checked) || radios[1];
       try {
-        const { url } = await postJson("/api/share", { ...target, hours, once: once.checked });
+        const { url } = await postJson("/api/share", { ...target, hours: choice.hours, once: choice.once });
         const copy = () => navigator.clipboard.writeText(url).then(() => setStatus("Link copied."), () => setStatus("Select the link to copy it."));
         const send = () => window.Telegram.WebApp.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(url));
-        out.replaceChildren(h("div", { text: url }),
-          h("button", { text: "Copy", on: { click: copy } }),
-          h("button", { text: "Send", on: { click: send } }));
+        out.replaceChildren(h("div", { className: "share-url", text: url }),
+          h("div", { className: "actions" }, h("button", { className: "primary", text: "Copy", on: { click: copy } }),
+            h("button", { text: "Send", on: { click: send } })));
       } catch (e) { out.textContent = e.message; }
     };
-    openSheet("Share link", [
-      h("label", {}, once, " One-time link"),
-      h("div", { className: "actions" }, ...[[1, "1 hour"], [24, "1 day"], [168, "7 days"]]
-        .map(([n, label]) => h("button", { text: label, on: { click: () => make(n) } }))),
+    openSheet("Share", [
+      h("div", { className: "sheet-head" }, icon("share", 26), h("b", { text: "Create share link" }),
+        h("small", { text: "Set an expiry time for the link" })),
+      h("div", { className: "menu radios" }, ...radios.map((r) => r.row)),
+      h("div", { className: "actions" }, h("button", { className: "primary", text: "Create link", on: { click: make } }),
+        h("button", { text: "Cancel", on: { click: closeSheet } })),
       out,
     ]);
   }
@@ -1190,7 +1216,7 @@
     showTab("more");
   }
   function applyPrefs() {
-    document.documentElement.dataset.theme = pref("theme") || "system";
+    document.documentElement.dataset.theme = pref("theme") || "dark";
     document.documentElement.dataset.view = pref("view") || "list";
     ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
     applyAccent(pref("accent"));
@@ -1201,7 +1227,7 @@
   const button = (text, click) => h("button", { text, on: { click } });
   // Empty and error states share one look, so a blank list always says what to do next.
   function emptyState(title, text, action, error = false) {
-    return h("div", { className: "empty" + (error ? " error" : "") }, icon(error ? "more" : "document", 26),
+    return h("div", { className: "empty" + (error ? " error" : "") }, icon(error ? "cloud" : "folder", 28),
       h("b", { text: title }), h("small", { text }), ...(action ? [action] : []));
   }
   const section = (title, items, cls) => [h("h3", { text: title }),
@@ -1211,6 +1237,7 @@
   const cards = (files) => files.map(fileCard);
 
   let recentLimit = 60;
+  let savedView = "favs";
 
   async function openLargest() {
     try {
@@ -1351,19 +1378,25 @@
       if (state.tab !== tab) return;
       if (tab === "home") {
         const name = window.Telegram.WebApp.initDataUnsafe.user?.first_name || "";
-        out.push(h("h2", { text: `StormDrive · Hi ${name}` }),
-          h("div", { className: "info", text: `${data.count} files · ${data.folder_count} folders · ${fmtSize(data.size) || "0 B"} known size` }),
+        out.push(h("div", { className: "brand" }, h("span", { className: "brand-name", text: "StormDrive" }),
+            h("button", { className: "icon-btn", "aria-label": "Settings", on: { click: () => showTab("more") } }, icon("gear", 20))),
+          h("h2", { text: name ? `Hello, ${name}!` : "Hello!" }),
+          h("div", { className: "info", text: "Your files, always with you." }),
           hero(stats),
-          h("div", { className: "actions" },
-            button("Upload", () => { openFolder("Root"); $("upload-input").click(); }),
-            button("New folder", async () => { await openFolder("Root"); openFolderPanel(); }),
-            button("Trash", openTrash), button("Shared links", openShares)),
+          h("div", { className: "actions home-actions" },
+            h("button", { className: "primary", text: "Upload", on: { click: () => { openFolder("Root"); $("upload-input").click(); } } }),
+            button("New folder", async () => { await openFolder("Root"); openFolderPanel(); })),
           ...section("Pinned folders", folderButtons(data.pins), "folders"),
           ...section("Recently used folders", folderButtons(data.folders), "folders"),
           ...section("Recent files", cards(data.files), "grid"));
       } else if (tab === "saved") {
-        out.push(...section("Pinned folders", folderButtons(data.pins), "folders"),
-          ...section("Favourites", cards(data.files), "grid"));
+        const seg = h("div", { className: "segment wide", role: "tablist" },
+          ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {
+            text, className: savedView === v ? "on" : "", "aria-pressed": String(savedView === v),
+            on: { click: () => { savedView = v; showTab("saved"); } } })));
+        out.push(seg, ...(savedView === "pins"
+          ? section("Pinned folders", folderButtons(data.pins), "folders")
+          : section("Favourites", cards(data.files), "grid")));
       } else if (listSort !== "newest" && listSort !== "oldest") {
         out.push(...section("Recently stored", cards(data.files), "grid"));
       } else {
@@ -1373,7 +1406,12 @@
           if (!days.has(day)) days.set(day, []);
           days.get(day).push(f);
         });
-        days.forEach((list, day) => out.push(...section("Stored " + day, cards(list), "grid")));
+        const today = new Date();
+        const dayKey = (d) => d.toISOString().slice(0, 10);
+        const yesterday = new Date(today.getTime() - 864e5);
+        const label = (day) => day === dayKey(today) ? "Today" : day === dayKey(yesterday) ? "Yesterday"
+          : day === "Undated" ? day : new Date(day + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+        days.forEach((list, day) => out.push(...section(label(day), cards(list), "grid")));
         if (!days.size) out.push(...section("Recently stored", [], "grid"));
         if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
       }
@@ -1420,7 +1458,13 @@
     } catch (e) { showError(e); }
   }
 
+  // A menu row with its icon; the chevron comes from the .menu styles.
+  const menuRow = (glyph, text, click) => h("button", { on: { click } }, icon(glyph, 20), h("span", { text }));
   function moreView() {
+    const user = window.Telegram.WebApp.initDataUnsafe.user || {};
+    const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "StormDrive";
+    const profile = h("div", { className: "profile" }, h("span", { className: "avatar", text: who.charAt(0).toUpperCase() }),
+      h("div", {}, h("b", { text: who }), h("small", { text: user.username ? "@" + user.username : "Your personal cloud drive" })));
     const set = (key, value) => { pref(key, value); applyPrefs(); showTab("more"); };
     const toggle = (key, a, b) => () => set(key, pref(key) === a ? b : a);
     const flip = (label, key, on, off, fallback) => {
@@ -1428,7 +1472,7 @@
       return h("button", { className: "setting", role: "switch", "aria-checked": String(active), on: { click: () => set(key, active ? off : on) } },
         h("span", { text: label }), h("span", { className: "switch" }));
     };
-    const current = pref("theme") || "system";
+    const current = pref("theme") || "dark";
     const accent = accentValue(pref("accent"));
     const accentRow = h("div", { className: "setting" }, h("span", { text: "Accent colour" }), h("div", { className: "swatches" },
       ...ACCENT_PRESETS.map(([name, hex]) => h("button", {
@@ -1441,10 +1485,11 @@
       ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
         h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), on: { click: () => set("theme", v) } }))));
     return [
-      ...section("Manage", [button("Trash", openTrash), button("Shared links", openShares),
-        button("Duplicate cleaner", openDuplicates), button("All folders", openFolders), button("Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
-      ...section("Storage", [button("Storage overview", openStorage), button("Largest folders", openLargest), button("Recently opened", () => openActivity("opened")), button("Download history", openDownloads), button("Backup status", () => openActivity("backups"))], "menu"),
-      ...section("Appearance", [themes,
+      profile,
+      ...section("Manage", [menuRow("trash", "Trash", openTrash), menuRow("link", "Shared links", openShares),
+        menuRow("copy", "Duplicate cleaner", openDuplicates), menuRow("folder", "All folders", openFolders), menuRow("recent", "Timeline", () => { showTab("files"); openTimeline(); })], "menu"),
+      ...section("Storage", [menuRow("chart", "Storage analytics", openStorage), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", () => openActivity("backups"))], "menu"),
+      ...section("Application", [themes,
         flip("Grid layout", "view", "grid", "list", "list"),
         flip("Haptics", "haptics", "on", "off", "on"),
         flip("Large text", "text", "large", "default", "default"),
@@ -1457,8 +1502,8 @@
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); showTab("more");
         })], "menu"),
-      h("h3", { text: "Backups and about" }),
-      h("div", { className: "info", text: "Backups and restore are managed from the bot chat. StormDrive keeps your files in your Telegram archive group." }),
+      h("div", { className: "menu" }, menuRow("info", "About StormDrive", () => setStatus("StormDrive keeps your files in your Telegram archive group."))),
+      h("div", { className: "info", text: "Backups and restore are managed from the bot chat." }),
     ];
   }
 
