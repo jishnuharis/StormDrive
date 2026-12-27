@@ -49,6 +49,8 @@ Configuration is through environment variables.
 | `API_ID`, `API_HASH` | no | From [my.telegram.org](https://my.telegram.org). Enables previews for videos over 20 MB |
 | `BACKUP_UPLOAD_URL` | no | Base URL for an off-site copy of each daily snapshot. Each file is sent with an HTTP PUT to `<URL>/<file name>` |
 | `BACKUP_UPLOAD_TOKEN` | no | Sent as a bearer token with each off-site PUT |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET` | no | Off-site copies to S3 or S3-compatible storage (AWS, Backblaze B2, Cloudflare R2, MinIO). Requests are signed with AWS Signature V4 |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_PREFIX` | no | Endpoint (default `https://s3.amazonaws.com`), region (default `us-east-1`) and key prefix for the S3 copies |
 
 If `DB_PATH` ends in `.json` (the old format), the bot imports it into a sibling `.sqlite` file on startup. The original JSON file is copied to a `.pre-sqlite.bak.json` backup and is not modified.
 
@@ -106,7 +108,11 @@ The database and its backups live in `/data`.
 ## Data and backups
 
 - The database is SQLite with WAL mode. Each change runs in a transaction, so a tap cannot leave the database half-written.
-- A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk. If `BACKUP_UPLOAD_URL` is set, each snapshot is also PUT to that location, and the daily message says whether the copy was saved.
+- A snapshot is taken every day at 03:00 IST and sent to the owner's DM. The last 14 snapshots are kept on disk. If an off-site target is configured (S3 variables, or `BACKUP_UPLOAD_URL`), each snapshot is also copied there, and the daily message says whether the copy was saved.
+
+### Updating dependencies
+
+Run `uv lock` (or `pip-compile requirements.txt`) and commit the lock file, so every build installs the same versions.
 - On startup, if the database cannot be opened, the newest valid snapshot is restored automatically.
 - `/restore` replaces the live database. The previous database is saved as `stormdrive-pre-restore-*.sqlite` in the backups folder first.
 - Menu state (current folder, selections) is kept in memory. It resets when the bot restarts. Your files and metadata do not.

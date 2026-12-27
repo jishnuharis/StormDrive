@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dbthread import db
+
 import logging
 
 import views
@@ -71,12 +73,13 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data == "undo":
         if undo:
             for path in undo["folders"]:
-                store.create_folder(path)
+                await db(store.create_folder, path)
             for mid in undo["ids"]:
-                store.restore_file(mid)
+                await db(store.restore_file, mid)
             await query.answer("↩️ Restored.")
         if st.get("ret") == "results":
-            st["results"] = st["results"] + [r for r in map(store.get_file, (undo or {}).get("ids", []))
+            fresh = [await db(store.get_file, mid) for mid in (undo or {}).get("ids", [])]
+            st["results"] = st["results"] + [r for r in fresh
                                              if r and r["message_id"] not in
                                              {x["message_id"] for x in st["results"]}]
             await show_results(context, query, chat_id, st)
@@ -123,7 +126,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
             await show_listing(context, query, chat_id, st)
         return
     if data == "bknow":
-        count, _ = store.totals()
+        count, _ = await db(store.totals)
         await send_backup(context.bot, store, "manual",
                           f"🗄 Manual backup: {count} file(s). Reply to this file with /restore to restore it.")
         await query.answer("🗄 Backup sent to your DM.")
@@ -136,11 +139,11 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data == "finfo":
         path = normalize_path(st["path"])
         text = (f"⚙️ <b>Folder options</b>\n📁 {views.esc(path)}\n"
-                f"📄 Files here: {store.direct_file_count(path)}, total: {store.tree_file_count(path)}\n"
-                f"📦 Size: {format_bytes(store.tree_size(path))}")
+                f"📄 Files here: {await db(store.direct_file_count, path)}, total: {await db(store.tree_file_count, path)}\n"
+                f"📦 Size: {format_bytes(await db(store.tree_size, path))}")
         rows = [
             [B("✏️ Rename folder", callback_data="rdir"), B("🔀 Move folder", callback_data="mvf")],
-            [B("📌 Unpin" if path in store.pins() else "📌 Pin", callback_data="pinf"),
+            [B("📌 Unpin" if path in await db(store.pins) else "📌 Pin", callback_data="pinf"),
              B("🔗 Share folder", callback_data="fsh")],
             [B("🗑 Delete folder and contents", callback_data="dtree")],
             [B("◀ Back", callback_data="sel:back")],
@@ -156,7 +159,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         t = data[4:]
         n = 0
         for mid in list(st["selected"]):
-            if store.update_file(mid, type=t):
+            if await db(store.update_file, mid, type=t):
                 n += 1
         st.update(multi=False, selected=set())
         await query.answer(f"🏷 Set type on {n} file(s).", show_alert=False)
@@ -176,7 +179,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("fav:"):
         _, mid, val = data.split(":")
-        store.update_file(int(mid), favourite=val == "1")
+        await db(store.update_file, int(mid), favourite=val == "1")
         await show_panel(context, query, chat_id, int(mid))
         return
     if data.startswith("typ:"):
@@ -186,12 +189,12 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("st:"):
         _, mid, t = data.split(":")
-        store.update_file(int(mid), type=t)
+        await db(store.update_file, int(mid), type=t)
         await show_panel(context, query, chat_id, int(mid))
         return
     if data.startswith("ren:"):
         mid = int(data[4:])
-        rec = store.get_file(mid)
+        rec = await db(store.get_file, mid)
         if rec is None:
             return
         st.update(pending="rename_file", pending_data=mid)
@@ -201,7 +204,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("del:"):
         mid = int(data[4:])
-        if _trash_one(store, mid):
+        if await _trash_one(store, mid):
             st["undo"] = {"ids": [mid], "folders": []}
             await query.answer("🗑 Moved to Trash.")
         if st["mode"] == "browse" and st.get("ret") == "results":
@@ -211,7 +214,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("cpy:") or data.startswith("mov:"):
         mid = int(data[4:])
-        rec = store.get_file(mid)
+        rec = await db(store.get_file, mid)
         if rec is None:
             return
         st.update(mode="copy" if data.startswith("cpy:") else "move", src_ids=[mid],
@@ -251,11 +254,11 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if data == "dtree":
             await render(context, query, chat_id,
                          f"🗑 Delete <b>{views.esc(path)}</b> and everything in it?\n"
-                         f"📄 {store.tree_file_count(path)} file(s) will move to Trash.",
+                         f"📄 {await db(store.tree_file_count, path)} file(s) will move to Trash.",
                          views.confirm_markup("dtreey", "sel:back"))
             return
-        folders = [p for p in store.all_folder_paths() if p == path or p.startswith(path + "/")]
-        ids = store.trash_folder_tree(path)
+        folders = [p for p in await db(store.all_folder_paths) if p == path or p.startswith(path + "/")]
+        ids = await db(store.trash_folder_tree, path)
         st["undo"] = {"ids": ids, "folders": folders}
         st["path"] = parent_path(path)
         st.update(mode="browse", page=0)
@@ -266,18 +269,18 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data.startswith(("share:", "mk:", "unshare:")):
         parts = data.split(":")
         mid = int(parts[1])
-        rec = store.get_file(mid)
+        rec = await db(store.get_file, mid)
         if rec is None:
             return
         if parts[0] == "unshare":
-            store.revoke_share_token(mid)
+            await db(store.revoke_share_token, mid)
             await query.answer("🔒 Share link revoked.")
             await show_panel(context, query, chat_id, mid)
             return
         if parts[0] == "mk":
-            store.create_share(mid, int(parts[2]), once=parts[3] == "1")
-            rec = store.get_file(mid)
-        if not store.find_by_share_token(rec.get("share_token")):
+            await db(store.create_share, mid, int(parts[2]), once=parts[3] == "1")
+            rec = await db(store.get_file, mid)
+        if not await db(store.find_by_share_token, rec.get("share_token")):
             await render(context, query, chat_id, "🔗 How long should the link work?",
                          views.expiry_markup(f"mk:{mid}", f"fi:{mid}"))
             return
@@ -293,17 +296,17 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         if path == "Root":
             return
         if data == "fsrm":
-            store.revoke_folder_share(path)
+            await db(store.revoke_folder_share, path)
             await query.answer("🔒 Share link revoked.")
             await show_listing(context, query, chat_id, st)
             return
         if data.startswith("fsmk:"):
             _, hours, once = data.split(":")
-            store.create_folder_share(path, int(hours), once == "1")
-        share = store.get_folder_share(path)
+            await db(store.create_folder_share, path, int(hours), once == "1")
+        share = await db(store.get_folder_share, path)
         if share is None:
             await render(context, query, chat_id,
-                         f"🔗 Share all {store.tree_file_count(path)} file(s) in {views.esc(path)}, "
+                         f"🔗 Share all {await db(store.tree_file_count, path)} file(s) in {views.esc(path)}, "
                          "including files added later. How long should the link work?",
                          views.expiry_markup("fsmk", "finfo"))
             return
@@ -318,12 +321,12 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
     if data == "pinf":
         path = normalize_path(st["path"])
         if path != "Root":
-            pinned = store.toggle_pin(path)
+            pinned = await db(store.toggle_pin, path)
             await query.answer("📌 Pinned to the main menu." if pinned else "📌 Unpinned.")
             await show_listing(context, query, chat_id, st)
         return
     if data.startswith("pin:"):
-        pins, idx = store.pins(), int(data[4:])
+        pins, idx = await db(store.pins), int(data[4:])
         if idx < len(pins):
             st.update(mode="browse", path=pins[idx], page=0, cpage=0, multi=False, selected=set(), pending=None)
             await show_listing(context, query, chat_id, st)
@@ -335,11 +338,11 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
             await show_listing(context, query, chat_id, st)
         return
     if data.startswith("of:"):
-        rec = store.get_file(int(data[3:]))
+        rec = await db(store.get_file, int(data[3:]))
         if rec is None or rec.get("deleted_at"):
             return
         path = normalize_path(rec["folder"])
-        files = views.favourites_first(store.list_files(path, sort=st["sort"]), st["sort"])
+        files = views.favourites_first(await db(store.list_files, path, sort=st["sort"]), st["sort"])
         at = [f["message_id"] for f in files].index(rec["message_id"])
         st.update(mode="browse", path=path, page=0, cpage=at // PAGE_SIZE, multi=False,
                   selected=set(), pending=None)
@@ -347,7 +350,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith(("tag:", "note:")):
         kind, mid = data.split(":")
-        rec = store.get_file(int(mid))
+        rec = await db(store.get_file, int(mid))
         if rec is None:
             return
         st.update(pending=f"set_{kind}", pending_data=int(mid))
@@ -360,14 +363,14 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         idx = int(data[3:])
         if idx < len(st["tags"]):
             tag = st["tags"][idx]
-            st.update(results=store.files_with_tag(tag), rtitle=f"Tag: #{tag}",
+            st.update(results=await db(store.files_with_tag, tag), rtitle=f"Tag: #{tag}",
                       rextra=[[B("◀ Back to tags", callback_data="m:tags")]], rpage=0, ret="results")
             await show_results(context, query, chat_id, st)
         return
     if data == "dclean":
-        extras = [f["message_id"] for g in store.duplicate_groups() for f in g[1:]]
+        extras = [f["message_id"] for g in await db(store.duplicate_groups) for f in g[1:]]
         for mid in extras:
-            _trash_one(store, mid)
+            await _trash_one(store, mid)
         st.update(undo={"ids": extras, "folders": []}, ret="results", results=[],
                   rtitle="Duplicates cleaned", rextra=None, rpage=0)
         await query.answer(f"🧹 Moved {len(extras)} copy(ies) to Trash.")
@@ -378,13 +381,13 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return await _duplicate_choice(context, query, chat_id, st, data[4:])
 
     if data.startswith("trs:"):
-        store.restore_file(int(data[4:]))
+        await db(store.restore_file, int(data[4:]))
         await query.answer("♻️ Restored.")
         await show_trash(context, query, chat_id, st)
         return
     if data.startswith("trd:"):
         mid = int(data[4:])
-        rec = store.get_file(mid)
+        rec = await db(store.get_file, mid)
         if rec and rec.get("deleted_at"):
             await render(context, query, chat_id,
                          f"🗑 Delete <b>{views.esc(rec['filename'])}</b> for good? This cannot be undone.",
@@ -392,10 +395,10 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("trdy:"):
         mid = int(data[5:])
-        rec = store.get_file(mid)
+        rec = await db(store.get_file, mid)
         if not rec or not rec.get("deleted_at"):
             return
-        store.hard_delete_file(mid)
+        await db(store.hard_delete_file, mid)
         try:
             await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
         except Exception:
@@ -405,11 +408,11 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data == "trempty":
         await render(context, query, chat_id,
-                     f"🗑 Delete all {len(store.list_trash())} file(s) in Trash for good? This cannot be undone.",
+                     f"🗑 Delete all {len(await db(store.list_trash))} file(s) in Trash for good? This cannot be undone.",
                      views.confirm_markup("trempty_yes", "tp:0"))
         return
     if data == "trempty_yes":
-        ids = store.purge_trash(-1)  # everything, including this very second
+        ids = await db(store.purge_trash, -1)  # everything, including this very second
         for mid in ids:
             try:
                 await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
@@ -443,7 +446,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     if data.startswith("bt:"):
         t = data[3:]
-        recs = [r for r in store.all_files() if effective_type(r) == t]
+        recs = [r for r in await db(store.all_files) if effective_type(r) == t]
         recs.sort(key=lambda r: r.get("stored_at") or "", reverse=True)
         st.update(results=recs, rtitle=f"Files of type {t}",
                   rextra=[[B("◀ Back to types", callback_data="m:bytype")]], rpage=0, ret="results")
@@ -476,14 +479,14 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
                   src_ids=[], pending=None, ret="list")
         await show_listing(ctx, query, chat_id, st)
     elif key == "inbox":
-        store.create_folder(INBOX)
+        await db(store.create_folder, INBOX)
         st.update(mode="browse", path=INBOX, page=0, cpage=0, multi=False, selected=set(), pending=None)
         await show_listing(ctx, query, chat_id, st)
     elif key == "recent":
-        st.update(results=store.recent(RECENT_N), rtitle="Recent files", rextra=None, rpage=0, ret="results")
+        st.update(results=await db(store.recent, RECENT_N), rtitle="Recent files", rextra=None, rpage=0, ret="results")
         await show_results(ctx, query, chat_id, st)
     elif key == "favs":
-        st.update(results=store.favourites(), rtitle="Favourites", rextra=None, rpage=0, ret="results")
+        st.update(results=await db(store.favourites), rtitle="Favourites", rextra=None, rpage=0, ret="results")
         await show_results(ctx, query, chat_id, st)
     elif key == "search":
         st.update(pending="search", pending_data=None, rhere=None)
@@ -498,19 +501,19 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
         st.update(ret="trash", tpage=0)
         await show_trash(ctx, query, chat_id, st)
     elif key == "stats":
-        await render(ctx, query, chat_id, views.stats_text(store),
+        await render(ctx, query, chat_id, await db(views.stats_text, store),
                      InlineKeyboardMarkup(views.back_menu_rows()))
     elif key == "storage":
         st.update(storage="Root")
         await show_storage(ctx, query, chat_id, st)
     elif key == "tags":
-        counts = store.tag_counts()
+        counts = await db(store.tag_counts)
         st["tags"] = [t for t, _ in counts][:40]
         rows = [[B(f"🔖 {t} ({n})"[:60], callback_data=f"tg:{i}")] for i, (t, n) in enumerate(counts[:40])]
         text = "🔖 <b>Tags</b>\n" + ("Choose a tag." if counts else "No tags yet. Open a file and tap Tags.")
         await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows + views.back_menu_rows()))
     elif key == "dupes":
-        groups = store.duplicate_groups()
+        groups = await db(store.duplicate_groups)
         extras = sum(len(g) - 1 for g in groups)
         lines = ["🧹 <b>Duplicates</b>"]
         if not groups:

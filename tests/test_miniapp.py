@@ -457,14 +457,16 @@ def test_video_plays_in_ranges_with_a_valid_token(bot_env):
     async def scenario(client):
         issued = await client.post("/api/stream-token", json={"id": 3002}, headers=SIGNED)
         url = (await issued.json())["url"]
-        full = await client.get(url)
-        part = await client.get(url, headers={"Range": "bytes=2-4"})
-        forged = await client.get("/stream/3002?t=9999999999.00", headers={"Range": "bytes=0-1"})
+        cookie = f"sd_play_3002={issued.cookies['sd_play_3002'].value}"
+        full = await client.get(url, headers={"Cookie": cookie})
+        part = await client.get(url, headers={"Cookie": cookie, "Range": "bytes=2-4"})
+        forged = await client.get("/stream/3002", headers={"Range": "bytes=0-1",
+                                                           "Cookie": "sd_play_3002=9999999999.00"})
         return url, full.status, await full.read(), part.status, part.headers["Content-Range"], await part.read(), forged.status
 
     url, full_s, full_b, part_s, crange, part_b, forged_s = _media_session(
         bot_env, {"video-id": b"0123456789"}, scenario)
-    assert url.startswith("/stream/3002?t=")
+    assert url == "/stream/3002"  # the token is in a cookie, never in the URL
     assert full_s == 200 and full_b == b"0123456789"
     assert part_s == 206 and crange == "bytes 2-4/10" and part_b == b"234"
     assert forged_s == 403
@@ -646,7 +648,7 @@ def test_download_is_safe_and_activity_is_private(bot_env):
     async def scenario(client):
         head = {"X-Init-Data": signed_init_data()}
         anon = await client.get("/api/activity")
-        forged = await client.get("/stream/1?t=nope&dl=1")
+        forged = await client.get("/stream/1?dl=1")
         ok = await client.get("/api/activity", headers=head)
         return anon.status, forged.status, ok.status
 

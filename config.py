@@ -15,6 +15,13 @@ BACKUP_KEEP = 14
 # Optional off-site copy of each daily snapshot: an HTTP PUT target and an optional bearer token.
 BACKUP_UPLOAD_URL = os.environ.get("BACKUP_UPLOAD_URL", "").strip()
 BACKUP_UPLOAD_TOKEN = os.environ.get("BACKUP_UPLOAD_TOKEN", "").strip()
+# S3 or S3-compatible storage (AWS, Backblaze B2, Cloudflare R2, MinIO). Used instead of the PUT target when a bucket is set.
+BACKUP_S3_ENDPOINT = os.environ.get("BACKUP_S3_ENDPOINT", "https://s3.amazonaws.com").strip().rstrip("/")
+BACKUP_S3_BUCKET = os.environ.get("BACKUP_S3_BUCKET", "").strip()
+BACKUP_S3_REGION = os.environ.get("BACKUP_S3_REGION", "us-east-1").strip()
+BACKUP_S3_PREFIX = os.environ.get("BACKUP_S3_PREFIX", "").strip().strip("/")
+BACKUP_S3_KEY_ID = os.environ.get("BACKUP_S3_KEY_ID", "").strip()
+BACKUP_S3_SECRET = os.environ.get("BACKUP_S3_SECRET", "").strip()
 DUPLICATE_WARN = True
 
 # Telegram callback_data must stay within 64 bytes.

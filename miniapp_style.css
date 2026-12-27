@@ -24,7 +24,7 @@ button.on,#tabs button.on .ico{background:var(--accent);color:var(--ink)}
 .crumb button{background:none;border:0;padding:4px 6px;color:var(--hint)}
 .crumb button:last-child{color:var(--fg);font-weight:650}
 header .gap-top>button{min-height:36px;font-size:13px}
-#upload-btn{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:3;width:58px;height:58px;border:0;border-radius:50%;padding:0;background:var(--accent);color:var(--ink);box-shadow:0 8px 22px #0005}
+#upload-btn{position:fixed;right:16px;z-index:3;width:58px;height:58px;border:0;border-radius:50%;padding:0;background:var(--accent);color:var(--ink);box-shadow:0 8px 22px #0005}
 .folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .folder{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px;border-radius:18px;overflow-wrap:anywhere;min-width:0}
 .folder .ico{color:var(--accent)}
@@ -42,9 +42,9 @@ header .gap-top>button{min-height:36px;font-size:13px}
 :root[data-view=list] .thumb{grid-row:span 2;width:48px}
 .more{width:100%;margin-top:12px}
 #status,.info{color:var(--hint);padding:6px 0;overflow-wrap:anywhere}
-.hero{display:flex;gap:18px;align-items:center;background:var(--card);border-radius:24px;padding:18px;margin:14px 0}
+.hero{display:block;background:var(--card);border-radius:24px;padding:18px;margin:14px 0}
 .hero svg{flex:none}
-.legend{display:grid;gap:4px;font-size:.8125rem;min-width:0}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8125rem;min-width:0}
 .legend span{display:flex;gap:8px;align-items:center}
 .c0{color:var(--accent)}.c1{color:#5aa9ff}.c2{color:#b79cff}.c3{color:#ff9f6b}.c4{color:var(--hint)}
 .bar{position:fixed;left:10px;right:10px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:4;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px}
@@ -143,11 +143,9 @@ details .field{margin:8px 0;flex-wrap:nowrap}details .field>input,details .field
 .pager{display:flex;gap:6px;align-items:center;justify-content:center;margin:8px 0}.pager button{padding:6px 12px}
 
 .bar-top{flex-wrap:nowrap}header>.row.bar-top #q{flex:1;min-width:0}.bar-top button{flex:none;width:44px;padding:0}
-#folder-tools>*{flex:1 1 auto}
-.hero{display:block}.hero h2{margin:0 0 10px;font-size:1.875rem}
+.hero h2{margin:0 0 10px;font-size:1.875rem}
 .usage{display:flex;height:8px;border-radius:99px;overflow:hidden;background:var(--line);margin-bottom:10px}
 .usage i{background:currentColor}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px}
 .setting{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 14px;min-height:52px}
 .menu>button.setting{display:flex;justify-content:space-between}
 .segment{display:flex;gap:2px;background:var(--bg);border-radius:14px;padding:3px}.segment button{border:0;min-height:34px;padding:4px 10px;background:transparent}.segment button.on{background:var(--accent);color:var(--ink)}

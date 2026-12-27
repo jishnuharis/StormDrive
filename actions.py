@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dbthread import db
+
 
 import views
 from config import ARCHIVE_CHAT_ID, IST, PAGE_SIZE
@@ -14,11 +16,11 @@ from store import Store
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup
 
 
-def _trash_one(store: Store, mid: int) -> bool:
-    rec = store.get_file(mid)
+async def _trash_one(store: Store, mid: int) -> bool:
+    rec = await db(store.get_file, mid)
     if rec is None or rec.get("deleted_at"):
         return False
-    store.trash_file(mid)
+    await db(store.trash_file, mid)
     return True
 
 
@@ -37,7 +39,7 @@ async def _rerun_search(ctx, query, chat_id, st) -> None:
     since = None
     if st.get("rdays"):
         since = (datetime.now(IST) - timedelta(days=st["rdays"])).isoformat(timespec="seconds")
-    recs = store.search(st["rq"], folder=st.get("rhere"), since=since)
+    recs = await db(store.search, st["rq"], folder=st.get("rhere"), since=since)
     st.update(results=recs, rtitle=f"Search: {st['rq']}", rextra=_search_extra(st), rpage=0, ret="results")
     await show_results(ctx, query, chat_id, st)
 
@@ -54,7 +56,7 @@ async def _selection(ctx, query, chat_id, st, key) -> None:
         if not st["selected"]:
             await query.answer("☑️ Select at least one file first.", show_alert=True)
             return
-        recs = [store.get_file(m) for m in st["selected"]]
+        recs = [await db(store.get_file, m) for m in st["selected"]]
         recs = [r for r in recs if r]
         text, kb = views.multi_panel(recs)
         await render(ctx, query, chat_id, text, kb)
@@ -88,7 +90,7 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await query.answer(f"📤 Sent {sent} file(s).")
     elif key == "fav":
         for mid in ids:
-            store.update_file(mid, favourite=True)
+            await db(store.update_file, mid, favourite=True)
         await query.answer("⭐ Marked as favourites.")
     elif key in ("copy", "move"):
         st.update(mode=key, src_ids=ids, path="Root", page=0, multi=False)
@@ -96,7 +98,11 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await show_listing(ctx, query, chat_id, st)
         return
     elif key == "del":
-        st["undo"] = {"ids": [mid for mid in ids if _trash_one(store, mid)], "folders": []}
+        trashed = []
+        for mid in ids:
+            if await _trash_one(store, mid):
+                trashed.append(mid)
+        st["undo"] = {"ids": trashed, "folders": []}
         await query.answer(f"🗑 Moved {len(ids)} file(s) to Trash.")
     elif key == "tag":
         st.update(pending="bulk_tag", pending_data=ids)
@@ -123,14 +129,14 @@ async def _act_here(ctx, query, chat_id, st) -> None:
     dest = normalize_path(st["path"])
     mode = st["mode"]
     if mode in ("move", "copy"):
-        store.touch_folder(dest)
+        await db(store.touch_folder, dest)
     if mode == "move":
-        moved = store.move_files(st["src_ids"], dest)
+        moved = await db(store.move_files, st["src_ids"], dest)
         await query.answer(f"🔀 Moved {moved} file(s).")
     elif mode == "copy":
         copied = 0
         for mid in st["src_ids"]:
-            rec = store.get_file(mid)
+            rec = await db(store.get_file, mid)
             if rec is None or rec.get("deleted_at"):
                 continue
             try:
@@ -141,14 +147,14 @@ async def _act_here(ctx, query, chat_id, st) -> None:
             clone.update(
                 message_id=new.message_id, folder=dest, favourite=False, share_token=None,
                 share_expires_at=None, deleted_at=None, trash_origin=None, stored_at=now_ist_iso(),
-                filename=store.unique_name(dest, rec["type"], rec["filename"]),
+                filename=await db(store.unique_name, dest, rec["type"], rec["filename"]),
             )
-            store.add_file(clone)
+            await db(store.add_file, clone)
             copied += 1
         await query.answer(f"📋 Copied {copied} file(s).")
     elif mode == "movefolder":
         try:
-            _, new_full = store.move_folder(st.get("src_folder"), dest)
+            _, new_full = await db(store.move_folder, st.get("src_folder"), dest)
         except ValueError as exc:
             await query.answer(str(exc)[:190], show_alert=True)
             return

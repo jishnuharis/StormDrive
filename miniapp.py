@@ -42,6 +42,7 @@ from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from telegram.error import RetryAfter, TelegramError
 
 import mtproto
+from dbthread import db as _db
 from archive import backup_ages, backup_health
 from cards import _cell_bytes, make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR, IST, OWNER_ID
@@ -66,6 +67,10 @@ LINK_HOURS = 1
 BOT_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # the Bot API cannot send bots more than this
 PLAY_LIMIT = mtproto.WHOLE_LIMIT  # larger videos cannot be fetched whole, so they cannot play
 STREAM_TTL = 10 * 60  # seconds a play link stays valid
+
+
+def stream_cookie(mid: int) -> str:
+    return f"sd_play_{mid}"
 VIDEO_CACHE = DATA_DIR / "video-cache"
 VIDEO_CACHE_KEEP = 3
 SEARCH_LIMIT = 200
@@ -306,11 +311,6 @@ def _folder_payload(store: Store, path: str, sort: str, chosen: str,
         "path": path, "folders": folders, "files": page, "total": len(matching),
         "has_more": offset + limit < len(matching), "offset": offset,
     }
-
-
-async def _db(fn, *args, **kwargs):
-    """Run a blocking store call in a worker thread, so the event loop keeps serving requests."""
-    return await asyncio.to_thread(fn, *args, **kwargs)
 
 
 def build_web_app(bot, store: Store, username: str,
@@ -681,12 +681,17 @@ def build_web_app(bot, store: Store, username: str,
         rec = await _live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
         if rec is None or (not body.get("download") and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
             return _bad("That video no longer exists.", 404)
+        # The token travels in an HttpOnly cookie scoped to this file, not in the URL,
+        # so it stays out of logs, referrers and history.
         token = make_stream_token(mid, bot_token)
-        return web.json_response({"url": f"/stream/{mid}?t={token}" + ("&dl=1" if body.get("download") else "")})
+        reply = web.json_response({"url": f"/stream/{mid}" + ("?dl=1" if body.get("download") else "")})
+        reply.set_cookie(stream_cookie(mid), token, max_age=STREAM_TTL, path=f"/stream/{mid}",
+                         secure=True, httponly=True, samesite="Strict")
+        return reply
 
     async def stream(request):
         mid = int(request.match_info["id"])
-        if not check_stream_token(mid, request.query.get("t", ""), bot_token):
+        if not check_stream_token(mid, request.cookies.get(stream_cookie(mid), ""), bot_token):
             return _bad("This play link has expired. Tap Play again.", 403)
         rec = await _live_file(mid)
         download = request.query.get("dl") == "1"
