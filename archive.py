@@ -16,10 +16,10 @@ from pathlib import Path
 import psutil
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatMemberStatus
-from telegram.error import RetryAfter
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import ContextTypes
 
-from cards import make_preview, needs_preview
+from cards import make_preview, needs_duration, needs_preview
 from config import (
     ARCHIVE_CHAT_ID,
     BACKUP_DIR,
@@ -338,13 +338,32 @@ async def send_disk_report(message, context: ContextTypes.DEFAULT_TYPE) -> None:
 # Archive group guard and /joinme
 # ---------------------------------------------------------------------------
 
+async def _create_invite(bot, attempts: int = 3) -> str:
+    """A single-use invite link. Retries when Telegram cannot be reached."""
+    for attempt in range(1, attempts + 1):
+        try:
+            invite = await bot.create_chat_invite_link(
+                ARCHIVE_CHAT_ID, creates_join_request=False, member_limit=1)
+            return invite.invite_link
+        except BadRequest:  # a subclass of NetworkError, but retrying cannot help
+            raise
+        except NetworkError:
+            if attempt == attempts:
+                raise
+            await asyncio.sleep(attempt)
+
+
 async def joinme_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     bot = context.bot
     try:
-        invite = await bot.create_chat_invite_link(ARCHIVE_CHAT_ID, creates_join_request=False, member_limit=1)
-        link = invite.invite_link
+        link = await _create_invite(bot)
     except Exception as exc:
-        await update.message.reply_text(f"Could not create an invite link: {exc}")
+        log.warning("could not create an invite link", exc_info=True)
+        if isinstance(exc, NetworkError) and not isinstance(exc, BadRequest):
+            hint = "Telegram could not be reached. Send /joinme again in a minute."
+        else:
+            hint = f"{exc}\nCheck that the bot is an admin of the archive group and can invite users."
+        await update.message.reply_text(f"⚠️ Could not create an invite link.\n{hint}")
         return
     await update.message.reply_text(
         f"🔐 Single-use invite link for the archive group:\n{link}\n\n"
@@ -489,7 +508,7 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     todo = [
         f for f in await db(store.all_files, include_trashed=True)
         if f.get("thumb_file_id") is None or f.get("file_size") is None
-        or (f.get("type") in ("video",) and f.get("duration") is None)
+        or needs_duration(f)
         or f.get("send_file_id") is None
     ]
     if not todo:
@@ -551,7 +570,7 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
                 thumb = getattr(media, "thumbnail", None)
                 if thumb is not None:
                     changes["thumb_file_id"] = thumb.file_id
-                if getattr(media, "duration", None) is not None and rec.get("type") == "video":
+                if getattr(media, "duration", None) is not None:
                     changes["duration"] = media.duration
             elif photo is not None:
                 changes["send_file_id"] = photo.file_id
@@ -562,8 +581,8 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
             if changes:
                 await db(store.update_file, mid, **changes)
             merged = {**rec, **changes}
-            if media is not None and needs_preview(merged):
-                if await make_preview(context.bot, merged, media.file_id):
+            if media is not None and (needs_preview(merged) or needs_duration(merged)):
+                if await make_preview(context.bot, merged, media.file_id, store):
                     made += 1
             done += 1
         except Exception:

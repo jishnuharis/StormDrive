@@ -10,7 +10,7 @@ from telegram.error import RetryAfter, TelegramError
 from dbthread import db as _db
 from cards import make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID
-from media import classify_by_extension
+from media import TIMED_TYPES, classify_by_extension, effective_type, probe_duration
 from store import now_ist_iso
 from uploads import _media_of
 
@@ -67,6 +67,9 @@ def register(app: web.Application, ctx: Context) -> None:
                 "file_unique_id": obj.file_unique_id,
                 "send_file_id": obj.file_id, "send_kind": kind,
             }
+            # Telegram reports no length for a file sent as a document.
+            if rec["duration"] is None and effective_type(rec) in TIMED_TYPES:
+                rec["duration"] = await probe_duration(data)
             await _db(store.add_file, rec)
         except Exception:
             log.exception("could not record an upload")

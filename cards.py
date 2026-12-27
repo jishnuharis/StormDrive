@@ -28,6 +28,7 @@ from media import (
     render_thumbnail,
     thumb_cache_path,
     preview_image,
+    TIMED_TYPES,
 )
 from paths import child_path, normalize_path
 from views import NEXT_SORT, SORTS, esc, favourites_first, file_label, nav_row, undo_rows
@@ -90,10 +91,20 @@ def needs_preview(rec: dict) -> bool:
         kind == "document" and (rec.get("filename") or "").lower().endswith(".pdf"))
 
 
-async def make_preview(bot, rec: dict, file_id: str) -> bool:
+def needs_duration(rec: dict) -> bool:
+    """True for music, voice notes and videos whose length is not known yet."""
+    return rec.get("duration") is None and effective_type(rec) in TIMED_TYPES
+
+
+async def make_preview(bot, rec: dict, file_id: str, store=None) -> bool:
+    """Save a picture if the file has none, and its length if ``store`` is given and it is unknown."""
+    found: dict = {}
     data = await preview_image(bot, file_id, rec.get("file_size"), effective_type(rec),
-                               rec.get("message_id"))
-    if data is None:
+                               rec.get("message_id"), found)
+    if store is not None and found and needs_duration(rec):
+        rec["duration"] = found["duration"]
+        await db(store.update_file, rec["message_id"], duration=found["duration"])
+    if data is None or rec.get("thumb_file_id"):
         return False
     _save_source(_source_path(rec), data)
     return True

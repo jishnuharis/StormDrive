@@ -9,7 +9,7 @@ import time
 
 import uploadq
 import views
-from cards import make_preview, needs_preview
+from cards import make_preview, needs_duration, needs_preview
 from captions import parse_caption
 from inbox_rules import route_inbox
 from collections import deque
@@ -272,9 +272,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         filename = filename or f"sticker_{copied.message_id}{obj.emoji or ''}"
 
     thumb = None
-    duration = None
+    duration = getattr(obj, "duration", None)  # video, audio and voice
     if kind == "video":
-        duration = obj.duration
         thumb = obj.thumbnail.file_id if obj.thumbnail else None
     elif kind in ("document", "audio") and obj.thumbnail:
         thumb = obj.thumbnail.file_id
@@ -304,8 +303,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
     store.add_file(rec)
     store.log_upload(rec["filename"] or _name_of(msg), rec["folder"], getattr(obj, "file_size", None),
                      "stored", None, copied.message_id)
-    if needs_preview(rec):
-        await make_preview(ctx.bot, rec, obj.file_id)
+    if needs_preview(rec) or needs_duration(rec):
+        await make_preview(ctx.bot, rec, obj.file_id, store)
     if folder != INBOX:
         store.touch_folder(folder)
     if run is not None:

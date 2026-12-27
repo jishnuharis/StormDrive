@@ -104,7 +104,7 @@ The database and its backups live in `/data`.
 | `/disk` | Disk and archive report image |
 | `/backup` | Send a database snapshot to your DM |
 | `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
-| `/backfill` | Fill in thumbnails, durations and sizes for files stored by older versions. Run it once after upgrading. |
+| `/backfill` | Fill in thumbnails, durations and sizes that are missing, including the length of music and voice notes. Run it once after upgrading. |
 | `/joinme` | Single-use invite link to the archive group |
 | `/cancel` | Cancel the current prompt |
 | `/help` | Short help |
@@ -182,6 +182,7 @@ Set `PORT` and `PUBLIC_URL`, then open **Drive** from the menu button in your ch
 | Settings | Trash, shared links, duplicate cleaner, timeline, storage analytics, backups and preferences |
 
 - **Thumbnails.** The Mini App shows the clean picture or frame with only a duration badge; files without one show a type icon.
+- **Length.** Videos, music and voice notes show their length on the thumbnail and under the file's details.
 - **Files.** Preview photos, play audio and video, read PDFs, rename, tag, add notes, move, copy, share and trash.
 - **Storage analytics.** Tap a folder to drill into it; Back goes up one level. **Show in Files** opens that folder.
 - **Timeline.** Pick today, this week or a month. The files open in the same screen.

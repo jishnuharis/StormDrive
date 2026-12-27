@@ -348,13 +348,15 @@
     $("more").hidden = !state.hasMore;
   }
 
-  // The length of a video or audio file, drawn over its thumbnail.
-  function durationBadge(seconds) {
-    if (!seconds) return null;
+  // The length of a video, music or voice file, shown on its thumbnail and in its details.
+  function fmtDuration(seconds) {
     const hours = Math.floor(seconds / 3600), mins = Math.floor((seconds % 3600) / 60);
     const two = (n) => String(n).padStart(2, "0");
-    const text = hours ? `${hours}:${two(mins)}:${two(seconds % 60)}` : `${mins}:${two(seconds % 60)}`;
-    return h("span", { className: "dur", text });
+    return hours ? `${hours}:${two(mins)}:${two(seconds % 60)}` : `${mins}:${two(seconds % 60)}`;
+  }
+
+  function durationBadge(seconds) {
+    return seconds ? h("span", { className: "dur", text: fmtDuration(seconds) }) : null;
   }
 
   function fileCard(f, selectable = true) {
@@ -666,7 +668,7 @@
       paintFav(f.favourite);
       const row = (label, value, ...body) => h("details", {},
         h("summary", {}, h("span", { text: label }), h("small", { text: value })), ...body);
-      const kind = h("select", { "aria-label": "Type" }, ...["photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v })));
+      const kind = h("select", { "aria-label": "Type" }, ...[...new Set(["photo", "video", "document", "audio", "other", f.type])].map((v) => h("option", { value: v, text: v })));
       kind.value = f.type;
       kind.addEventListener("change", async () => {
         try { await postJson("/api/type", { id, type: kind.value }); reload(); openFilePanel(id); } catch (e) { showError(e); }
@@ -674,7 +676,7 @@
       const ext = f.name.includes(".") ? f.name.split(".").pop().toUpperCase() : f.type;
       const facts = [["Folder", f.folder.split("/").join(" › ")], ["Size", fmtSize(f.size) || "Unknown"],
         ["Added", String(f.stored_at || "").slice(0, 10)],
-        ...(f.duration ? [["Length", `${Math.floor(f.duration / 60)}:${String(f.duration % 60).padStart(2, "0")}`]] : [])];
+        ...(f.duration ? [["Length", fmtDuration(f.duration)]] : [])];
       const playable = ["video", "audio", "music", "voice"].includes(f.type);
       openSheet("File", [
         h("div", { className: "filehead" }, picture,
@@ -1826,7 +1828,7 @@
       ["Why am I asked to reopen it?", "Sign-in lasts one hour. Open the drive from the bot again."],
       ["Can I run my own?", "Yes. StormDrive is open source under the MIT license."],
     ],
-    news: ["Clean thumbnails with a duration badge", "Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
+    news: ["Clean thumbnails with a duration badge on videos, music and voice notes", "Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
       "Storage analytics and Timeline open in their own screens", "Smaller header and tab bar, and a new Settings tab"],
     coming: ["Downloads that work reliably outside Telegram", "Bulk selection inside Timeline", "Viewing Trash beyond 500 files"],
   };

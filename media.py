@@ -560,12 +560,38 @@ async def _run_to_end(*command: str) -> bytes:
     return out
 
 
+TIMED_TYPES = ("video", "audio", "voice")  # types that show a length
+
+
+async def _probe_file(path: Path) -> int | None:
+    """The length of a media file in whole seconds, or None if ffprobe cannot tell."""
+    try:
+        out = await _run_to_end(
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path))
+        seconds = float(out.decode().strip())
+        return max(1, int(seconds)) if seconds > 0 else None
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
+async def probe_duration(data: bytes) -> int | None:
+    """``_probe_file`` for a file held in memory."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "file"
+            source.write_bytes(data)
+            return await _probe_file(source)
+    except OSError:
+        return None
+
+
 async def preview_image(bot, file_id: str, file_size: int | None, file_type: str,
-                        message_id: int | None = None) -> bytes | None:
+                        message_id: int | None = None, found: dict | None = None) -> bytes | None:
     """A video frame, a song's cover art or a PDF's first page.
 
     Files over the Bot API limit are fetched over MTProto when it is set up.
     None if the file cannot be downloaded or has nothing to show.
+    The length of a timed file is put in ``found["duration"]``.
     """
     large = bool(file_size and file_size > VIDEO_DOWNLOAD_LIMIT)
     try:
@@ -589,6 +615,10 @@ async def preview_image(bot, file_id: str, file_size: int | None, file_type: str
                                   "-scale-to", "640", str(source), str(page))
                 out = page.with_suffix(".jpg")
                 return out.read_bytes() if out.exists() else None
+            if found is not None and file_type in TIMED_TYPES:
+                length = await _probe_file(source)
+                if length is not None:
+                    found["duration"] = length
             # One second in skips black openers; cover art and short clips need 0.
             for seek in ("1", "0"):
                 frame = await _run_to_end(
@@ -608,4 +638,5 @@ __all__ = [
     "mime_to_type", "detect_mime",
     "format_bytes", "format_duration", "format_uptime", "format_ago",
     "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes", "preview_image",
+    "probe_duration", "TIMED_TYPES",
 ]
