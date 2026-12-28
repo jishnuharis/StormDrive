@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
-import re
 import secrets
+import tempfile
+import zipfile
+import re
 from pathlib import Path
 from urllib.parse import quote
 from aiohttp import web
@@ -33,6 +35,7 @@ from web.grants import DOWNLOAD_TTL, Grants
 # Link previewers must not use up a one-time code.
 PREVIEWERS = re.compile(r"TelegramBot|Googlebot|bingbot|Twitterbot|Slackbot|Discordbot|"
                         r"facebookexternalhit|WhatsApp|SkypeUriPreview|crawler|spider", re.I)
+ZIP_FILES, ZIP_BYTES = 100, 200 * 1024 * 1024
 USED_LINK = "This download link was already used, expired or cancelled. Tap Download again."
 
 
@@ -43,6 +46,7 @@ def _playable(rec: dict) -> bool:
 def register(app: web.Application, ctx: Context) -> None:
     bot = ctx.bot
     grants = Grants(DATA_DIR / "grants.db")
+    zips: dict[int, list[int]] = {}  # download key (negative) -> file ids
     active: set = set()  # connections that are sending a file right now
     cancelled = 0  # goes up each time everything is cancelled
     alerts: set[asyncio.Task] = set()
@@ -194,14 +198,22 @@ def register(app: web.Application, ctx: Context) -> None:
         return reply
 
     async def download(request):
-        mid = int(request.match_info["id"])
+        return await _guarded(request, int(request.match_info["id"]), "download")
+
+    async def download_zip(request):
+        return await _guarded(request, -int(request.match_info["id"]), "zip")
+
+    async def _guarded(request, mid: int, route: str):
+        """One-time code first, then the browser-bound cookie."""
         agent = request.headers.get("User-Agent", "")
-        name = f"sd_dl_{mid}"
+        name, url = f"sd_dl_{abs(mid)}", f"/{route}/{abs(mid)}"
         epoch = cancelled
         code = request.query.get("code")
         if code is None:
             if not grants.check(mid, "download", request.cookies.get(name, ""), agent):
                 return _bad(USED_LINK, 403)
+            if route == "zip":
+                return await _serve_zip(request, mid, epoch)
             rec = await ctx.live_file(mid)
             if rec is None:
                 return _bad("That file no longer exists.", 404)
@@ -211,17 +223,66 @@ def register(app: web.Application, ctx: Context) -> None:
         token = grants.redeem(mid, code, agent)
         if token is None:
             return _bad(USED_LINK, 403)
-        rec = await ctx.live_file(mid)
+        rec = ({"filename": f"ZIP of {len(zips.get(mid, []))} files"} if route == "zip"
+               else await ctx.live_file(mid))
         if rec is None:
             return _bad("That file no longer exists.", 404)
         task = asyncio.create_task(_alert(rec))
         alerts.add(task)
         task.add_done_callback(alerts.discard)
         # Lax, not Strict: the link is opened from Telegram, which counts as another site.
-        reply = web.Response(status=303, headers={"Location": f"/download/{mid}"})
-        reply.set_cookie(name, token, max_age=DOWNLOAD_TTL, path=f"/download/{mid}",
+        reply = web.Response(status=303, headers={"Location": url})
+        reply.set_cookie(name, token, max_age=DOWNLOAD_TTL, path=url,
                          secure=True, httponly=True, samesite="Lax")
         return reply
+
+    async def zip_token(request):
+        body = await ctx.json(request) or {}
+        folder, ids = body.get("folder"), body.get("ids")
+        records = [r for r in ctx.store.all_files() if not r.get("deleted_at")]
+        if isinstance(folder, str):
+            records = [r for r in records if r["folder"] == folder or r["folder"].startswith(folder + "/")]
+        else:
+            wanted = {i for i in ids if isinstance(i, int)} if isinstance(ids, list) else set()
+            records = [r for r in records if r["message_id"] in wanted]
+        if not records:
+            return _bad("There is nothing to zip.", 404)
+        sizes = [r.get("file_size") for r in records]
+        if len(records) > ZIP_FILES or not all(sizes) or sum(sizes) > ZIP_BYTES:
+            return _bad(f"A ZIP can hold {ZIP_FILES} files and {ZIP_BYTES // 1024 // 1024} MB at most.", 413)
+        key = secrets.randbelow(2**31) + 1
+        zips[-key] = [r["message_id"] for r in records]
+        return web.json_response({"url": f"/zip/{key}?code={grants.new_code(-key)}"})
+
+    async def _serve_zip(request, key: int, epoch: int):
+        records = [await ctx.live_file(mid) for mid in zips.get(key, [])]
+        if not records or not all(records):
+            return _bad("Some of those files are gone. Make the ZIP again.", 404)
+        with tempfile.TemporaryDirectory() as folder:
+            target, used = Path(folder) / "files.zip", set()
+            with zipfile.ZipFile(target, "w") as archive:  # stored, not compressed: fast
+                for rec in records:
+                    path = _cache_file(rec["message_id"])
+                    if not path.exists() and not await _fetch(rec, path):
+                        return _bad(f"Could not fetch {rec['filename']}. Try again.", 502)
+                    name = download_name(rec).replace("/", "_").replace("\\", "_")
+                    parent = rec["folder"].removeprefix("Root").strip("/")
+                    arc = f"{parent}/{name}" if parent else name
+                    if arc.lower() in used:
+                        arc = f"{parent}/{rec['message_id']}_{name}".lstrip("/")
+                    used.add(arc.lower())
+                    info = zipfile.ZipInfo(arc)  # fixed date, so a resumed download matches
+                    await asyncio.to_thread(archive.writestr, info, path.read_bytes())
+            size = target.stat().st_size
+            headers = {"Content-Type": "application/zip", "Cache-Control": "private, no-store",
+                       "Accept-Ranges": "bytes", "Content-Disposition": 'attachment; filename="stormdrive.zip"'}
+            return await _send(request, headers, size, f'"zip{-key}-{size}"',
+                               lambda start, end: _read_file(target, start, end), epoch)
+
+    async def _fetch(rec: dict, path: Path) -> bool:
+        if rec["file_size"] <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
+            return await _fetch_to_cache(rec, path)
+        return mtproto.enabled() and await _fetch_via_mtproto(rec, path)
 
     async def cancel_downloads(_request):
         nonlocal cancelled
@@ -274,3 +335,5 @@ def register(app: web.Application, ctx: Context) -> None:
     app.router.add_get("/stream/{id:\\d+}", stream)
     app.router.add_get("/download/{id:\\d+}", download, allow_head=False)
     app.router.add_post("/api/downloads/cancel", cancel_downloads)
+    app.router.add_post("/api/zip-token", zip_token)
+    app.router.add_get("/zip/{id:\\d+}", download_zip, allow_head=False)

@@ -106,6 +106,7 @@ The database and its backups live in `/data`.
 | `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
 | `/check` | List files missing from the archive group |
 | `/backfill` | Fill in thumbnails, durations, sizes and file extensions that are missing, including the length of music and voice notes. Run it once after upgrading. |
+| `/rule` | List, add or remove Inbox sorting rules |
 | `/joinme` | Single-use invite link to the archive group |
 | `/cancel` | Cancel the current prompt |
 | `/help` | Short help |

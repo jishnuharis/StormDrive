@@ -201,6 +201,9 @@
   $("cancel-btn").addEventListener("click", () => { endSelecting(); refreshCards(); });
   $("move-btn").addEventListener("click", openPicker);
   $("trash-btn").addEventListener("click", trashPicked);
+  $("zip-btn").addEventListener("click", () => {
+    if (state.picked.size) downloadZip({ ids: Array.from(state.picked) });
+  });
   $("picker-close").addEventListener("click", () => {
     $("picker").hidden = true;
     if (!state.selecting) state.picked = new Set();

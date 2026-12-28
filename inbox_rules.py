@@ -25,10 +25,10 @@ TYPE_RULES: list[tuple[str, str]] = [
 ]
 
 
-def route_inbox(filename: str, file_type: str) -> str | None:
+def route_inbox(filename: str, file_type: str, extra=()) -> str | None:
     """Return the folder an Inbox file should move to, or None to leave it."""
     name = (filename or "").lower()
-    for pattern, folder in NAME_RULES:
+    for pattern, folder in [*extra, *NAME_RULES]:  # rules added with /rule win
         if fnmatch(name, pattern.lower()):
             return normalize_path(folder)
     for kind, folder in TYPE_RULES:

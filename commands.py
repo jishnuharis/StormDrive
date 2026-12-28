@@ -137,3 +137,16 @@ async def trash_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     items = store.list_trash()
     await update.message.reply_text(views.trash_text(items), parse_mode="HTML",
                                     reply_markup=views.trash_markup(items, st))
+
+
+async def rule_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/rule lists rules, /rule <pattern> <folder> adds one, /rule <pattern> removes it."""
+    if not owner_only(update):
+        return
+    store = context.bot_data["store"]
+    args = context.args or []
+    if args:
+        store.set_inbox_rule(args[0].lower(), " ".join(args[1:]) or None)
+    rules = "\n".join(f"{pattern} → {folder}" for pattern, folder in store.inbox_rules())
+    await update.message.reply_text(
+        (rules or "No rules yet.") + "\n\nAdd: /rule *cn*.pdf College/CN\nRemove: /rule *cn*.pdf")

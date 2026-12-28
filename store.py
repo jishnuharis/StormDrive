@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS folders (
 );
 
 CREATE TABLE IF NOT EXISTS pins (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS inbox_rules (pattern TEXT PRIMARY KEY, folder TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folder_style (path TEXT PRIMARY KEY, color TEXT NOT NULL, icon TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS recent_folders (path TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS opened (message_id INTEGER PRIMARY KEY, at TEXT NOT NULL);
@@ -222,6 +223,15 @@ class Store:
     # ------------------------------------------------------------------
     # folders
     # ------------------------------------------------------------------
+
+    def inbox_rules(self) -> list[tuple[str, str]]:
+        return [(r["pattern"], r["folder"]) for r in self._query("SELECT pattern, folder FROM inbox_rules ORDER BY rowid")]
+
+    def set_inbox_rule(self, pattern: str, folder: str | None) -> None:
+        with self._tx() as c:
+            c.execute("DELETE FROM inbox_rules WHERE pattern = ?", (pattern,))
+            if folder:
+                c.execute("INSERT INTO inbox_rules VALUES (?, ?)", (pattern, normalize_path(folder)))
 
     def ensure_folder(self, path: str) -> None:
         with self._tx() as c:

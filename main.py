@@ -19,6 +19,7 @@ from telegram.ext import (
 )
 
 import archive
+from commands import rule_command
 import miniapp
 from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
 from handlers import build_handlers, resume_uploads, stop_uploads
@@ -154,6 +155,7 @@ def main() -> None:
     app.add_handler(CommandHandler("restore", archive.restore_command, filters=owner))
     app.add_handler(CommandHandler("joinme", archive.joinme_command, filters=owner))
     app.add_handler(CommandHandler("backfill", archive.backfill_command, filters=owner))
+    app.add_handler(CommandHandler("rule", rule_command, filters=owner))
     app.add_handler(CommandHandler("check", archive.check_command, filters=owner))
     app.add_handler(ChatMemberHandler(archive.protect_archive_group, ChatMemberHandler.CHAT_MEMBER))
     archive.register_jobs(app)

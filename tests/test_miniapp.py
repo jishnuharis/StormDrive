@@ -1128,3 +1128,30 @@ def test_file_lists_carry_the_duration(bot_env):
 
     rec = {"message_id": 1, "filename": "clip.mp4", "type": "video", "duration": 75}
     assert _file_json(rec)["duration"] == 75
+
+
+def test_zip_download_works_once(bot_env):
+    import io
+    import zipfile
+
+    async def scenario(client):
+        issued = await client.post("/api/zip-token", json={"ids": [3002]}, headers=SIGNED)
+        url = (await issued.json())["url"]
+        first = await client.get(url, allow_redirects=False)
+        key = first.headers["Location"].rsplit("/", 1)[1]
+        cookie = f"sd_dl_{key}={first.cookies[f'sd_dl_{key}'].value}"
+        packed = await client.get(first.headers["Location"], headers={"Cookie": cookie})
+        body = await packed.read()
+        again = await client.get(url, allow_redirects=False)
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            return [archive.read(n) for n in archive.namelist()], again.status
+
+    assert _media_session(bot_env, {"video-id": b"0123456789"}, scenario) == ([b"0123456789"], 403)
+
+
+def test_saved_rule_sorts_an_inbox_file(bot_env):
+    from inbox_rules import route_inbox
+
+    store = make_store(bot_env)
+    store.set_inbox_rule("*cn*.pdf", "College/CN")
+    assert route_inbox("CN notes.pdf", "document", store.inbox_rules()).endswith("College/CN")

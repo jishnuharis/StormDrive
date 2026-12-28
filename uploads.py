@@ -301,7 +301,7 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
     rec = build_record(copied.message_id, filename, folder, file_type, kind, obj,
                        getattr(obj, "file_size", None), ",".join(tags) or None)
     if folder == INBOX and shortcut_folder is None:
-        target = route_inbox(filename, file_type)
+        target = route_inbox(filename, file_type, store.inbox_rules())
         if target is not None:
             folder = rec["folder"] = target
             store.create_folder(folder)

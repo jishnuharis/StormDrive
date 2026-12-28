@@ -11,6 +11,14 @@
     } catch (e) { showError(e); }
   }
 
+  async function downloadZip(body) {
+    try {
+      const { url } = await postJson("/api/zip-token", body);
+      setStatus("Preparing the ZIP. The download starts when it is ready.");
+      window.Telegram.WebApp.openLink(location.origin + url);
+    } catch (e) { showError(e); }
+  }
+
   async function openPicker() {
     if (!state.picked.size) return;
     try {
@@ -80,6 +88,7 @@
           } catch (e) { showError(e); }
         } } })),
     ];
+    children.push(h("button", { text: "Download folder as ZIP", on: { click: () => { closeSheet(); downloadZip({ folder: path }); } } }));
     if (path !== "Root") {
       const renameInput = h("input", { value: path.split("/").pop(), maxlength: "200", "aria-label": "Folder name" });
       children.push(
