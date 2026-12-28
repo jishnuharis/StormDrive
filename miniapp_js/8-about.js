@@ -86,11 +86,18 @@
     const user = window.Telegram.WebApp.initDataUnsafe.user || {};
     const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "StormDrive";
     const profile = profileCard(who, user.username);
-    const set = (key, value) => { pref(key, value); applyPrefs(); showTab("more"); };
+    // Redraws the settings page in place: the scroll position and the control that was pressed stay put.
+    const redraw = (focusKey) => {
+      const y = window.scrollY;
+      showTab("more");
+      window.scrollTo(0, y);
+      if (focusKey) $("view").querySelector(`[data-k="${focusKey}"]`)?.focus({ preventScroll: true });
+    };
+    const set = (key, value) => { pref(key, value); applyPrefs(); redraw(key); };
     const toggle = (key, a, b) => () => set(key, pref(key) === a ? b : a);
     const flip = (label, key, on, off, fallback) => {
       const active = (pref(key) || fallback) === on;
-      return h("button", { className: "setting", role: "switch", "aria-checked": String(active), on: { click: () => set(key, active ? off : on) } },
+      return h("button", { className: "setting", role: "switch", "aria-checked": String(active), "data-k": key, on: { click: () => set(key, active ? off : on) } },
         h("span", { text: label }), h("span", { className: "switch" }));
     };
     const current = pref("theme") || "dark";
@@ -104,11 +111,11 @@
         "aria-label": "Custom accent colour", on: { change: (e) => setAccent(e.target.value) } })));
     const themes = h("div", { className: "setting" }, h("span", { text: "Theme" }), h("div", { className: "segment" },
       ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
-        h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), on: { click: () => set("theme", v) } }))));
+        h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), "data-k": "theme", on: { click: () => set("theme", v) } }))));
     const segment = (label, key, options, fallback) => {
       const now = pref(key) || fallback;
       return h("div", { className: "setting" }, h("span", { text: label }), h("div", { className: "segment" },
-        ...options.map(([v, text]) => h("button", { text, className: v === now ? "on" : "", "aria-pressed": String(v === now), on: { click: () => set(key, v) } }))));
+        ...options.map(([v, text]) => h("button", { text, className: v === now ? "on" : "", "aria-pressed": String(v === now), "data-k": key, on: { click: () => set(key, v) } }))));
     };
     const order = h("select", { "aria-label": "Default sort" },
       ...[...$("sort").options].map((o) => h("option", { value: o.value, text: o.text })));
@@ -151,7 +158,7 @@
           pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
           [["theme", "dark"], ["ext", "on"], ["sizes", "on"], ["speed", "1"], ["updest", "current"], ["retries", "3"], ["autoplay", "off"], ["imgbg", "default"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
-          applyPrefs(); applySort(); loadFolder(state.path); showTab("more");
+          applyPrefs(); applySort(); loadFolder(state.path); redraw();
         })], "menu"),
       ...extraSettings(),
       ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),

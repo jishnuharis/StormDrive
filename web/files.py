@@ -42,6 +42,15 @@ def register(app: web.Application, ctx: Context) -> None:
         })
         return web.json_response(info)
 
+    async def mark_opened(request):
+        body = await ctx.json(request)
+        mid = body.get("id") if body else None
+        rec = await ctx.live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
+        if rec is None:
+            return _bad("That file no longer exists.", 404)
+        await _db(store.record_open, rec["message_id"])
+        return web.json_response({"ok": True})
+
     async def rename_file(request):
         body = await ctx.json(request)
         mid = body.get("id") if body else None
@@ -220,6 +229,7 @@ def register(app: web.Application, ctx: Context) -> None:
     app.router.add_post("/api/move", move)
     app.router.add_post("/api/trash", trash)
     app.router.add_get("/api/file/{id:\\d+}", file_details)
+    app.router.add_post("/api/opened", mark_opened)
     app.router.add_post("/api/rename", rename_file)
     app.router.add_post("/api/tags", set_tags)
     app.router.add_post("/api/favourite", set_favourite)

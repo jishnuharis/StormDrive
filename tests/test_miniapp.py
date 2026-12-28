@@ -328,6 +328,19 @@ def test_tags_favourite_and_note_are_saved(bot_env):
     assert details["favourite"] is True and details["note"] == "keep this"
 
 
+def test_preview_or_player_open_is_recorded_as_recent(bot_env):
+    async def scenario(client):
+        missing = await _json_post(client, "/api/opened", {"id": 999999})
+        bad = await _json_post(client, "/api/opened", {"id": "1"})
+        ok = await _json_post(client, "/api/opened", {"id": 1})
+        activity = await (await client.get("/api/activity", headers=SIGNED)).json()
+        return missing[0], bad[0], ok[0], activity
+
+    missing, bad, ok, activity = _session(bot_env, scenario)
+    assert missing == 404 and bad == 404 and ok == 200
+    assert any(f["id"] == 1 for f in activity["opened"])
+
+
 def test_folder_create_rename_and_trash(bot_env):
     async def scenario(client):
         created = await _json_post(client, "/api/folder/create", {"parent": "Root", "name": "Taxes"})

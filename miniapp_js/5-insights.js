@@ -95,7 +95,7 @@
   }
 
   // ---- share links ----
-  async function openShares() {
+  async function openShares(quiet) {
     try {
       const data = await (await api("/api/shares")).json();
       const row = (title, item, payload) => {
@@ -120,9 +120,9 @@
       ];
       if (!rows.length) rows.push(h("div", { className: "info", text: "No active links." }));
       rows.push(h("div", { className: "actions" },
-        h("button", { text: "Revoked and used", on: { click: () => openActivity("ended") } }),
-        h("button", { text: "Expired", on: { click: () => openActivity("expired") } })));
-      openScreen("Share links", rows);
+        h("button", { text: "Revoked and used", on: { click: () => openActivity("ended", openShares) } }),
+        h("button", { text: "Expired", on: { click: () => openActivity("expired", openShares) } })));
+      openScreen("Share links", rows, { self: () => openShares(true), quiet: quiet === true });
     } catch (e) { showError(e); }
   }
 

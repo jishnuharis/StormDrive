@@ -133,6 +133,9 @@
   }
 
   // Warms the files on either side, so Previous and Next open at once.
+  // Counts a file as recently opened when a preview or the player opens it, not when it is only warmed.
+  function markOpened(id) { postJson("/api/opened", { id }).catch(() => {}); }
+
   function prefetchAround(id) {
     [neighbour(id, -1), neighbour(id, 1)].forEach((item) => {
       if (!item) return;
@@ -345,6 +348,7 @@
         folderList(id)].filter(Boolean), { viewer: true });
       viewStep = (dir) => { const to = neighbour(id, dir); if (to) openMedia(to.id); }; // after openScreen, which clears it
       prefetchAround(id);
+      markOpened(id);
     } catch (e) { clearLoading(); if (seq === viewSeq) showError(e); }
   }
 
@@ -366,6 +370,7 @@
   }
 
   async function playVideo(id, tag = "video") {
+    markOpened(id);
     const seq = ++viewSeq;
     if (tag !== "video") exitAllFill();
     const keepFill = tag === "video" && !!document.querySelector("#screen .yt.fill");

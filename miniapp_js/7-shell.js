@@ -189,7 +189,7 @@
     } catch (e) { showError(e); }
   }
 
-  async function openActivity(kind) {
+  async function openActivity(kind, up = null) {
     try {
       const data = await (await api("/api/activity")).json();
       const info = (text) => h("div", { className: "info", text });
@@ -200,7 +200,7 @@
         backups: () => data.backups.filter((b) => b.age).map((b) => info(`${b.status} · ${b.age}`)),
       }[kind]();
       const title = { opened: "Recently opened", ended: "Revoked share links", expired: "Expired share links", backups: "Latest backups" }[kind];
-      openScreen(title, rows.length ? rows : [emptyState("Nothing here yet", "Activity shows up here as you use the drive.")]);
+      openScreen(title, rows.length ? rows : [emptyState("Nothing here yet", "Activity shows up here as you use the drive.")], { up });
     } catch (e) { showError(e); }
   }
 
