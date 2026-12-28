@@ -134,7 +134,7 @@
     download: "M12 4v11m-4-4l4 4 4-4M5 20h14", star: "M12 4l2.4 5 5.6.7-4 3.8 1 5.5-5-2.7-5 2.7 1-5.5-4-3.8 5.6-.7z",
   });
   syncToolbar();
-  $("tools-btn").addEventListener("click", () => setToolsOpen($("folder-tools").hidden));
+  setupMenu();
   $("sort").addEventListener("change", () => { state.sort = $("sort").value; reload(); });
   $("q").addEventListener("input", () => {
     clearTimeout(searchTimer);

@@ -422,3 +422,16 @@ body:has(#bar:not([hidden])) #upload-btn{display:none}
 .bar>.menu{grid-column:1/-1}
 .bar>.menu>button>span:not(.ico){flex:1;min-width:0;text-align:left}
 body:has(#folder-bar:not([hidden])) #upload-btn{display:none}
+.folder,.file{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.drop{position:fixed;top:calc(3.75rem + env(safe-area-inset-top));right:.75rem;z-index:20;width:15rem;max-height:65vh;overflow-y:auto;margin:0;box-shadow:0 .5rem 1.5rem rgb(0 0 0/.4)}
+.drop.menu[hidden],#sel-head[hidden],#paste-dock[hidden]{display:none}
+.drop.menu>button{display:flex;align-items:center;justify-content:flex-start;gap:.75rem;min-height:2.75rem;flex:none}
+.drop.menu>button::after{content:none!important;display:none!important}
+#sel-head{display:flex;align-items:center;gap:.75rem;flex:1}
+body.selecting .path>:not(#sel-head),body.selecting #upload-btn{display:none}
+body.selecting:has(#files-main:not([hidden])) .dock>.bar{display:none}
+.cut{opacity:.45}
+#paste-dock{position:fixed;right:1rem;bottom:calc(10rem + env(safe-area-inset-bottom));z-index:5;display:flex;align-items:center;gap:.5rem}
+#paste-dock>button{border-radius:50%;width:2rem;height:2rem;min-height:0;padding:0;display:grid;place-items:center}
+#paste-dock>.paste-fab{width:3.25rem;height:3.25rem;background:var(--accent);color:var(--ink)}
+body:has(#files-main[hidden]) #paste-dock,body.selecting #paste-dock{display:none}

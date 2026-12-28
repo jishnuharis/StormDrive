@@ -43,6 +43,17 @@ def register(app: web.Application, ctx: Context) -> None:
             await _db(store.set_folder_style, path, color, icon_name)
         return web.json_response({"path": path})
 
+    async def style_folder(request):
+        body = await ctx.json(request)
+        path = _safe_path(body.get("path") if body else None)
+        if path is None or path == "Root" or not await _db(store.folder_exists, path):
+            return _bad("That folder no longer exists.", 404)
+        color, icon_name = body.get("color"), body.get("icon")
+        if color not in FOLDER_COLORS or icon_name not in FOLDER_ICONS:
+            return _bad("Unknown colour or icon.")
+        await _db(store.set_folder_style, path, color, icon_name)
+        return web.json_response({"path": path})
+
     async def rename_folder(request):
         body = await ctx.json(request)
         path = _safe_path(body.get("path") if body else None)
@@ -128,6 +139,7 @@ def register(app: web.Application, ctx: Context) -> None:
         return web.json_response({"trashed": len(await _db(services.trash_folder, store, path))})
 
     app.router.add_post("/api/folder/create", create_folder)
+    app.router.add_post("/api/folder/style", style_folder)
     app.router.add_post("/api/folder/rename", rename_folder)
     app.router.add_post("/api/folder/trash", trash_folder)
     app.router.add_post("/api/folder/move", move_folder)

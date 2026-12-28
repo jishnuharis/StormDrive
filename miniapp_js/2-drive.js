@@ -261,13 +261,15 @@
     let timer = 0, held = false;
     const tile = folderTile(f.name, `${f.count} files${f.size ? " · " + fmtSize(f.size) : ""}`, () => {
       if (held) { held = false; return; }
-      if (pickedFolders.size) toggleFolder(f.path, tile); else loadFolder(f.path);
+      if (pickedFolders.size || state.selecting) toggleFolder(f.path, tile); else loadFolder(f.path);
     }, { color: f.color, icon: f.icon, pinned: f.pinned });
     tile.dataset.path = f.path;
+    tile.dataset.color = f.color || "";
+    tile.dataset.icon = f.icon || "";
     tile.dataset.pinned = f.pinned ? "1" : "";
     tile.addEventListener("pointerdown", () => {
       held = false;
-      timer = setTimeout(() => { held = true; buzz(); endSelecting(); toggleFolder(f.path, tile); }, LONG_PRESS_MS);
+      timer = setTimeout(() => { held = true; buzz(); toggleFolder(f.path, tile); }, LONG_PRESS_MS);
     });
     ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => tile.addEventListener(ev, () => clearTimeout(timer)));
     tile.addEventListener("contextmenu", (e) => e.preventDefault());

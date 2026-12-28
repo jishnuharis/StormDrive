@@ -112,9 +112,9 @@ await go("files: chips, search, sort, select, upload",async()=>{
   check("search field works",true);
   check("select toggle present",await ev(()=>!!document.querySelector("#select-toggle")));
   await clickSel("#select-toggle");await wait(300);
-  check("select mode shows the action bar",await visible("#bar"));
-  await clickSel("#cancel-btn");await wait(300);
-  check("cancel hides the action bar",!(await visible("#bar")));
+  check("select mode shows the action bar",await visible("#sel-head"));
+  await clickSel("#sel-head button");await wait(300);
+  check("cancel hides the action bar",!(await visible("#sel-head")));
   await clickSel("#upload-btn");await wait(200);
   check("upload button opens the file picker (no error)",true);
   await shot("F02_files");
@@ -124,7 +124,7 @@ await go("files: folder menu: refresh, pin, share",async()=>{
   check("share icon is off in Root",await ev(()=>document.querySelector("#share-folder-btn").disabled));
   check("pin icon is off in Root",await ev(()=>document.querySelector("#pin-btn").disabled));
   await real("#tools-btn");await wait(400);
-  check("dots button opens folder options and keeps them open",await visible("#folder-tools"));
+  check("dots button opens the dropdown",await visible(".drop"));
   await shot("F03_folder_options");
   await ev(()=>document.body.dispatchEvent(new Event("keydown")));
   await ev(()=>document.querySelector("#tools-btn").click());await wait(300);
@@ -182,8 +182,7 @@ await go("folders: open, options, create with colour and icon",async()=>{
   await ev(()=>{const t=[...document.querySelectorAll(".folder")].find(x=>x.textContent.includes("Notes"));t&&t.click();});await wait(600);
   check("folder opens (crumb shows Notes)",await ev(()=>document.querySelector("#crumb")?.textContent.includes("Notes")));
   await clickSel("#tools-btn");await wait(400);
-  await clickText("#folder-tools button","Folder options");await wait(300);
-  await clickSel("#folder-btn");await wait(400);
+await ev(()=>document.querySelector("#folder-btn").click());await wait(400);
   check("folder panel opens",await visible("#sheet"));
   await ev(()=>document.querySelectorAll(".picks .dot")[0].click());await wait(120);
   await ev(()=>document.querySelectorAll(".picks .pick")[1].click());await wait(120);
