@@ -14,11 +14,11 @@ srv.listen(0,async()=>{const b=await pp.launch({args:chromium.args,executablePat
 try{const p=await b.newPage();const errs=[];p.on("pageerror",e=>errs.push(e.message));await p.setRequestInterception(true);p.on("request",r=>r.url().includes("telegram.org")?r.respond({contentType:"text/javascript",body:'window.Telegram={WebApp:{initData:"x",initDataUnsafe:{},ready(){},expand(){}}}'}):r.continue());
 await p.goto(`http://localhost:${srv.address().port}/`);await p.click("[data-tab=files]");await wait(400);
 const press=async t=>{await p.evaluate(t=>[...document.querySelectorAll("#sheet button")].find(b=>b.textContent===t).click(),t);await wait(300)};
-const has=t=>p.$$eval("#screen button",(a,t)=>a.some(b=>b.textContent===t&&!b.disabled),t);
+const has=t=>p.$$eval("#screen button",(a,t)=>a.some(b=>(b.textContent===t||b.getAttribute("aria-label")?.startsWith(t+":"))&&!b.disabled),t);
 await p.click('#files .file[data-id="1"]');await wait(300);await press("Preview");assert(await has("Next"));
-await p.keyboard.press("ArrowRight");await wait(300);assert(await has("Previous")&&!(await has("Next")),"arrow key");
+await p.keyboard.press("ArrowRight");await wait(300);assert(await has("Previous")&&await has("Next"),"arrow key");
 const box=await(await p.$("#screen .stage img")).boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
-await p.mouse.move(x-50,y);await p.mouse.down();await p.mouse.move(x+50,y,{steps:4});await p.mouse.up();await wait(300);assert(await has("Next"),"swipe");
+await p.mouse.move(x-50,y);await p.mouse.down();await p.mouse.move(x+50,y,{steps:4});await p.mouse.up();await wait(300);assert(await p.$eval(".media-list h4",e=>/1 of 3/.test(e.textContent)),"swipe");
 await p.click("#screen-back");await p.$eval('#files .file[data-id="3"]',e=>e.scrollIntoView({block:"center"}));await p.click('#files .file[data-id="3"]');await wait(300);await press("Play");
 await p.select('#sheet select[aria-label="Playback speed"]',"1.5");assert.strictEqual(await p.$eval("#sheet audio",a=>a.playbackRate),1.5);
 assert.deepStrictEqual(errs,[]);console.log("viewer ok")}

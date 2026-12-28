@@ -244,3 +244,22 @@ def test_main_wires_every_handler_and_ignores_edits_and_group_posts(bot_env, mon
     command = {"text": "/check", "entities": [MessageEntity("bot_command", 0, 6)]}
     assert not takes("check_command", update("edited_message", **command))
     assert set(built["app"].handlers) == {-1, 0, 10}
+
+
+def test_screen_from_a_photo_message_is_sent_as_text_not_edited():
+    """A callback on the browse sheet (a photo) must not try to edit it as text."""
+    import session
+
+    query = N(message=N(photo=(N(file_id="x"),), message_id=7, chat=N(id=42)))
+    query.edit_message_text = AsyncMock()
+    bot = MagicMock()
+    bot.delete_message = AsyncMock()
+    bot.send_message = AsyncMock(return_value=N(message_id=9))
+    ctx = N(bot=bot)
+
+    mid = asyncio.run(session.render(ctx, query, 42, "Settings", None))
+
+    query.edit_message_text.assert_not_called()
+    bot.delete_message.assert_awaited_once_with(chat_id=42, message_id=7)
+    bot.send_message.assert_awaited_once()
+    assert mid == 9

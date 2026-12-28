@@ -103,13 +103,22 @@ def owner_only(update: Update) -> bool:
 async def render(ctx, query, chat_id: int, text: str, kb: InlineKeyboardMarkup) -> int | None:
     """Show a screen and return the ID of the message that holds it."""
     if query is not None:
-        try:
-            await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
-            return getattr(query.message, "message_id", None)
-        except BadRequest as exc:
-            if "not modified" in str(exc).lower():
-                return getattr(query.message, "message_id", None)
-            log.warning("edit failed, sending a new message: %s", exc)
+        message = getattr(query, "message", None)
+        if message is not None and getattr(message, "photo", None):
+            # A photo (the browse sheet, for one) has no text to edit. Remove it, so the screen
+            # does not sit above a stale copy, and send the screen as a text message.
+            try:
+                await ctx.bot.delete_message(chat_id=chat_id, message_id=message.message_id)
+            except Exception:
+                log.info("could not remove the message that was replaced")
+        else:
+            try:
+                await query.edit_message_text(text, parse_mode="HTML", reply_markup=kb)
+                return getattr(message, "message_id", None)
+            except BadRequest as exc:
+                if "not modified" in str(exc).lower():
+                    return getattr(message, "message_id", None)
+                log.warning("edit failed, sending a new message: %s", exc)
     msg = await ctx.bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=kb)
     return getattr(msg, "message_id", None)
 

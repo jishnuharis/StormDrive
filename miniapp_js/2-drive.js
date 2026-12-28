@@ -112,12 +112,14 @@
     card.addEventListener("click", () => {
       if (suppressClick) { suppressClick = false; return; }
       if (state.selecting) { togglePick(f.id); refreshCards(); return; }
-      previewIds = [...card.parentNode.parentNode.querySelectorAll(".file[data-photo]")].map((c) => Number(c.dataset.id));
+      mediaList = mediaListOf(card.parentNode.parentNode);
       audioIds = [...card.parentNode.parentNode.querySelectorAll(".file[data-audio]")].map((c) => Number(c.dataset.id));
       openFilePanel(f.id);
     });
     if (["audio", "music", "voice"].includes(f.type)) card.dataset.audio = "1";
     if (f.type === "photo" || f.type === "image") card.dataset.photo = "1";
+    const kind = mediaKind(f);
+    if (kind) card.dataset.media = kind;
     if (pref("thumbs") !== "off") loadThumb(f.id, thumb);
     return card;
   }

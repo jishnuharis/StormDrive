@@ -27,6 +27,8 @@ from session import drop_prompt, load_state, save_state_handler, stop_state
 from store import Store
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
+# httpx logs every request URL at INFO, and the Bot API URL carries the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("stormdrive")
 
 
