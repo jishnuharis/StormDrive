@@ -501,3 +501,15 @@ body:has(#files-main[hidden]) #paste-dock,body.selecting #paste-dock{display:non
 .picks.colors input.dot.custom[data-on]{box-shadow:0 0 0 2px var(--card),0 0 0 .25rem var(--fg)}
 .more-icons summary{cursor:pointer;padding:.625rem 0;text-align:center;font-weight:600;color:var(--accent-text)}
 .more-icons .picks{max-height:13rem;overflow-y:auto;padding:2px}
+
+/* page switches: skeletons shaped like the page, a short fade, and a highlight that slides along the tabs */
+.page-in{animation:page-in .18s var(--ease)}
+@keyframes page-in{from{opacity:0}}
+.skeleton.sk-title{height:2rem;width:55%}
+.skeleton.sk-hero{height:9rem}
+.skeleton.sk-bar{height:2.75rem}
+.skeleton.sk-row{height:4rem;margin:0}
+.skeleton.sk-tile{height:5.5rem;margin:0}
+#tabs button{position:relative;z-index:1}
+#tabs button.on .ico{background:transparent}
+.tab-pill{position:absolute;left:0;top:0;border-radius:6.1875rem;background:var(--accent);pointer-events:none;transition:transform .28s var(--ease),width .2s var(--ease)}

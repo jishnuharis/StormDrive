@@ -19,7 +19,8 @@
     selecting: false,
     picked: new Set(),
   };
-  let thumbUrls = [];
+  const thumbCache = new Map();  // file id -> object URL, so a redrawn list shows its pictures at once
+  const pageCache = new Map(), folderCache = new Map();  // what each page and folder last showed
   let searchTimer = null;
   let pressTimer = null;
   let suppressClick = false;
@@ -141,6 +142,8 @@
   }
 
   async function postJson(url, body) {
+    // A change makes the saved copies wrong. A stream token changes nothing.
+    if (url !== "/api/stream-token") { pageCache.clear(); folderCache.clear(); }
     const res = await api(url, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
@@ -212,11 +215,6 @@
   function showError(e) {
     setStatus("");  // clear any "Loading..." left behind by the failed request
     toast(e.message || "Something went wrong.", "Dismiss", () => {}, true);
-  }
-
-  function releaseThumbs() {
-    thumbUrls.forEach((u) => URL.revokeObjectURL(u));
-    thumbUrls = [];
   }
 
   function updateBar() {

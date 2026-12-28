@@ -31,7 +31,6 @@
   function renderFiles(list, reset) {
     const grid = $("files");
     if (reset) {
-      releaseThumbs();
       grid.innerHTML = "";
     }
     list.forEach((f) => grid.appendChild(fileCard(f)));
@@ -130,13 +129,22 @@
     buzz();
   }
 
+  function showThumb(holder, url) {
+    const badge = holder.querySelector(".dur");  // keep the overlay when the picture arrives
+    holder.replaceChildren(h("img", { src: url, alt: "" }), ...(badge ? [badge] : []));
+  }
   async function loadThumb(id, holder) {
+    if (thumbCache.has(id)) return showThumb(holder, thumbCache.get(id));
     try {
       const res = await api(`/api/thumb/${id}?v=2`);
-      const url = URL.createObjectURL(await res.blob());
-      thumbUrls.push(url);
-      const badge = holder.querySelector(".dur");  // keep the overlay when the picture arrives
-      holder.replaceChildren(h("img", { src: url, alt: "" }), ...(badge ? [badge] : []));
+      const blob = await res.blob();
+      if (!thumbCache.has(id)) thumbCache.set(id, URL.createObjectURL(blob));
+      showThumb(holder, thumbCache.get(id));
+      if (thumbCache.size > 600) {  // bound the memory: drop the oldest
+        const [old, url] = thumbCache.entries().next().value;
+        URL.revokeObjectURL(url);
+        thumbCache.delete(old);
+      }
     } catch (e) { /* keep the type label */ }
   }
 
@@ -147,33 +155,63 @@
   let listSeq = 0;      // newest list request wins
   let loadingMore = 0;
 
-  let shownFolder = null;
+  let shownFolder = null;  // "path|sort and filter" of the folder listing on screen
+  const skeletons = (n, cls = "") => Array.from({ length: n }, () => h("div", { className: ("skeleton " + cls).trim() }));
   async function loadFolder(path) {
     const seq = ++listSeq;
-    if (state.path !== path || state.mode !== "folder") endSelecting();
+    const key = `${path}|${listParams(0)}`;
+    const inPlace = state.mode === "folder" && shownFolder === key;  // a reload of what is on screen
+    const moved = state.path !== path;
+    if (moved || state.mode !== "folder") endSelecting();
     clearFolders();
     state.mode = "folder";
     state.path = path;
     state.query = "";
     state.offset = 0;
     $("q").value = "";
-    setStatus("Loading...");
-    try {
-      const res = await api(`/api/folder?path=${encodeURIComponent(path)}&${listParams(0)}`);
-      const data = await res.json();
-      if (seq !== listSeq) return;
-      const moved = shownFolder !== null && shownFolder !== path;
-      shownFolder = path;
+    const paint = (data) => {
+      shownFolder = key;
       renderCrumb();
       renderFolders(data.folders);
       $("files-title").textContent = `${data.total} file(s)`;
       state.hasMore = data.has_more;
       state.offset = data.files.length;
       renderFiles(data.files, true);
-      // A different folder starts at its top. If Files is not on screen, forget its old height.
-      if (moved) { if (state.tab === "files") window.scrollTo({ top: 0, behavior: "instant" }); else scrollAt.delete("files"); }
       setStatus(data.folders.length || data.files.length ? "" : "Nothing here yet.");
-    } catch (e) { if (seq === listSeq) { setStatus(""); toast(e.message || "Could not load.", "Try again", reload); } }
+    };
+    // Show the saved copy, or a skeleton, straight away. The fresh listing follows.
+    const saved = inPlace ? null : folderCache.get(key);
+    if (saved) paint(saved.data);
+    else if (!inPlace) {
+      shownFolder = null;
+      renderCrumb();
+      state.hasMore = false;
+      $("more").hidden = true;
+      $("files-title").textContent = "";
+      $("folders-wrap").hidden = $("files-wrap").hidden = false;
+      $("folders").replaceChildren(...skeletons(2, "sk-tile"));
+      $("files").replaceChildren(...skeletons(5, "sk-row"));
+      setStatus("");
+    }
+    // A different folder starts at its top. If Files is not on screen, forget its old height.
+    if (moved) { if (state.tab === "files") window.scrollTo({ top: 0, behavior: "instant" }); else scrollAt.delete("files"); }
+    try {
+      const res = await api(`/api/folder?path=${encodeURIComponent(path)}&${listParams(0)}`);
+      const data = await res.json();
+      if (seq !== listSeq) return;
+      const json = JSON.stringify(data);
+      if (!saved || saved.json !== json) paint(data);
+      folderCache.set(key, { data, json });
+    } catch (e) {
+      if (seq !== listSeq) return;
+      if (!saved && !inPlace) {
+        $("folders").replaceChildren();
+        $("files").replaceChildren();
+        $("folders-wrap").hidden = $("files-wrap").hidden = true;
+      }
+      setStatus("");
+      toast(e.message || "Could not load.", "Try again", reload);
+    }
   }
 
   // Extra search filters, sent with every search and "Load more".

@@ -223,13 +223,126 @@
     settled = true;
   }
 
+  // A sliding highlight behind the current tab's icon.
+  const tabPill = h("span", { className: "tab-pill", "aria-hidden": "true" });
+  $("tabs").prepend(tabPill);
+  function placePill() {
+    const mark = document.querySelector("#tabs button.on .ico");
+    if (!mark || !mark.offsetWidth) return;
+    const box = mark.getBoundingClientRect(), nav = $("tabs").getBoundingClientRect();
+    tabPill.style.width = `${mark.offsetWidth}px`;
+    tabPill.style.height = `${mark.offsetHeight}px`;
+    // Measured from the bar, without the pressed button's shrink.
+    const button = mark.closest("button");
+    const x = button.offsetLeft + (button.offsetWidth - mark.offsetWidth) / 2;
+    const y = button.offsetTop + (box.top - button.getBoundingClientRect().top);
+    if (nav.width) tabPill.style.transform = `translate(${x}px, ${Math.round(y)}px)`;
+  }
+  new ResizeObserver(placePill).observe($("tabs"));
+
+  function fadeIn(node) {
+    node.classList.remove("page-in");
+    void node.offsetWidth;  // restart the animation
+    node.classList.add("page-in");
+  }
+
+  // Placeholders shaped like the page that is loading.
+  function skeletonPage(tab) {
+    const block = (cls, n) => h("div", { className: cls }, ...skeletons(n, cls === "folders" ? "sk-tile" : "sk-row"));
+    if (tab === "home") return [...skeletons(1, "sk-title"), ...skeletons(1, "sk-hero"), block("folders", 2), block("grid", 3)];
+    return [h("h2", { className: "page-title", text: tabTitle(tab) }), ...skeletons(1, "sk-bar"), block("grid", 6)];
+  }
+
+  async function fetchPage(tab) {
+    const get = async (url) => (await api(url)).json();
+    const view = tab === "recent" ? recentView : "";
+    const data = await get("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""));
+    if (tab === "home") return { data, stats: await get("/api/storage") };
+    if (view === "accessed") return { data, act: await get("/api/activity") };
+    if (view === "uploads") return { data, log: await get("/api/upload-log") };
+    return { data };
+  }
+
+  function paintPage(tab, { data: saved, stats, act, log }) {
+    const view = $("view");
+    const data = { ...saved, files: [...(saved.files || [])] };  // sorting must not change the saved copy
+    // A background refresh keeps what was typed into this list's search.
+    const typed = view.dataset.key === viewKey(tab) ? [...view.querySelectorAll(":scope > .row > *")].map((el) => el.value) : [];
+    const pageTitle = () => h("h2", { className: "page-title", text: tabTitle(tab) });
+    const out = [];
+    if (tab !== "home") data.files.sort(SORTERS[listSort]);
+    if (tab === "home") {
+      const name = window.Telegram.WebApp.initDataUnsafe.user?.first_name || "";
+      out.push(h("div", { className: "brand" }, h("span", { className: "brand-name", text: "StormDrive" }),
+          h("button", { className: "icon-btn", "aria-label": "Settings", on: { click: () => showTab("more") } }, icon("gear", 20))),
+        h("h2", { text: name ? `Hello, ${name}!` : "Hello!" }),
+        h("div", { className: "info", text: "Your files, always with you." }),
+        hero(stats),
+        h("div", { className: "actions home-actions" },
+          h("button", { className: "primary", text: "Upload", on: { click: () => { openFolder("Root"); $("upload-input").click(); } } }),
+          button("New folder", async () => { await openFolder("Root"); newFolder(); })),
+        ...section("Pinned folders", folderButtons(data.pins), "folders"),
+        ...section("Recently used folders", folderButtons(data.folders), "folders"),
+        ...section("Recent files", cards(data.files), "grid"));
+    } else if (tab === "recent" && recentView === "accessed") {
+      out.push(recentSwitch(), ...section("Accessed", cards(act.opened), "grid"));
+    } else if (tab === "recent" && recentView === "uploads") {
+      const { uploads } = log;
+      const rows = uploads.length ? uploads.map(uploadRow)
+        : [h("div", { className: "info", text: "No uploads yet. Files you send from here or the chat appear here." })];
+      out.push(recentSwitch(), ...section("Uploads", rows, "upload-list"));
+    } else if (tab === "saved") {
+      const seg = h("div", { className: "segment wide", role: "tablist" },
+        ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {
+          text, className: savedView === v ? "on" : "", "aria-pressed": String(savedView === v),
+          on: { click: () => { savedView = v; showTab("saved"); } } })));
+      out.push(seg, ...(savedView === "pins"
+        ? section("Pinned folders", folderButtons(data.pins), "folders")
+        : section("Favourites", cards(data.files), "grid")));
+    } else if (listSort !== "newest" && listSort !== "oldest") {
+      out.push(...section("Recently stored", cards(data.files), "grid"));
+    } else {
+      if (tab === "recent") out.push(recentSwitch());
+      const days = new Map();
+      data.files.forEach((f) => {
+        const day = String(f.stored_at || "").slice(0, 10) || "Undated";
+        if (!days.has(day)) days.set(day, []);
+        days.get(day).push(f);
+      });
+      const today = new Date(Date.now() + 5.5 * 36e5);
+      const dayKey = (d) => d.toISOString().slice(0, 10);
+      const yesterday = new Date(today.getTime() - 864e5);
+      const label = (day) => day === dayKey(today) ? "Today" : day === dayKey(yesterday) ? "Yesterday"
+        : day === "Undated" ? day : new Date(day + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      days.forEach((list, day) => out.push(...section(label(day), cards(list), "grid")));
+      if (!days.size) out.push(...section("Recently stored", [], "grid"));
+      if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
+    }
+    view.replaceChildren(...out);
+    if (tab !== "home") {
+      const tools = listTools(view);
+      view.prepend(pageTitle(), tools);
+      if (typed.length && (typed[0] || typed[1] !== "all")) {
+        const [q, type] = tools.children;
+        q.value = typed[0];
+        type.value = typed[1];
+        q.dispatchEvent(new Event("input"));
+      }
+    }
+    view.dataset.key = viewKey(tab);
+  }
+
+  let pageSeq = 0;  // newest tab request wins
   async function showTab(tab) {
-    leavePage(viewKey(tab));
-    if (tab !== state.tab) { endSelecting(); refreshCards(); }
+    const seq = ++pageSeq;
+    const key = viewKey(tab);
+    const switching = key !== shownKey || !settled;
+    const newTab = tab !== state.tab;
+    leavePage(key);
+    if (newTab) { endSelecting(); refreshCards(); }
     state.tab = tab;
     const title = tabTitle(tab);
     document.title = tab === "home" ? "StormDrive" : `${title} · StormDrive`;
-    const pageTitle = () => h("h2", { className: "page-title", text: title });
     const files = tab === "files";
     document.querySelector("header").hidden = !files;
     $("files-main").hidden = !files;
@@ -239,75 +352,41 @@
       if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
+    placePill();
     syncBack();
-    if (files) return arrivePage();
-    const view = $("view");
-    if (tab === "more") {
-      view.replaceChildren(pageTitle(), ...moreView());
+    if (files) {
+      if (newTab) fadeIn($("files-main"));
       return arrivePage();
     }
-    if (!view.children.length) view.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { className: "skeleton" })));
+    const view = $("view");
+    if (switching) fadeIn(view);
+    if (tab === "more") {
+      view.replaceChildren(h("h2", { className: "page-title", text: title }), ...moreView());
+      view.dataset.key = key;
+      return arrivePage();
+    }
+    // On a switch, the last page never stays behind: show the saved copy or a skeleton now.
+    const saved = switching ? pageCache.get(key) : null;
+    if (saved) {
+      paintPage(tab, saved.page);
+      arrivePage();
+    } else if (switching) {
+      view.replaceChildren(...skeletonPage(tab));
+      view.dataset.key = "";
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
     try {
-      const data = await (await api("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""))).json();
-      if (state.tab !== tab) return;
-      releaseThumbs();
-      const out = [];
-      if (tab !== "home") data.files.sort(SORTERS[listSort]);
-      const stats = tab === "home" ? await (await api("/api/storage")).json() : null;
-      if (state.tab !== tab) return;
-      if (tab === "home") {
-        const name = window.Telegram.WebApp.initDataUnsafe.user?.first_name || "";
-        out.push(h("div", { className: "brand" }, h("span", { className: "brand-name", text: "StormDrive" }),
-            h("button", { className: "icon-btn", "aria-label": "Settings", on: { click: () => showTab("more") } }, icon("gear", 20))),
-          h("h2", { text: name ? `Hello, ${name}!` : "Hello!" }),
-          h("div", { className: "info", text: "Your files, always with you." }),
-          hero(stats),
-          h("div", { className: "actions home-actions" },
-            h("button", { className: "primary", text: "Upload", on: { click: () => { openFolder("Root"); $("upload-input").click(); } } }),
-            button("New folder", async () => { await openFolder("Root"); newFolder(); })),
-          ...section("Pinned folders", folderButtons(data.pins), "folders"),
-          ...section("Recently used folders", folderButtons(data.folders), "folders"),
-          ...section("Recent files", cards(data.files), "grid"));
-      } else if (tab === "recent" && recentView === "accessed") {
-        const act = await (await api("/api/activity")).json();
-        out.push(recentSwitch(), ...section("Accessed", cards(act.opened), "grid"));
-      } else if (tab === "recent" && recentView === "uploads") {
-        const { uploads } = await (await api("/api/upload-log")).json();
-        const rows = uploads.length ? uploads.map(uploadRow)
-          : [h("div", { className: "info", text: "No uploads yet. Files you send from here or the chat appear here." })];
-        out.push(recentSwitch(), ...section("Uploads", rows, "upload-list"));
-      } else if (tab === "saved") {
-        const seg = h("div", { className: "segment wide", role: "tablist" },
-          ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {
-            text, className: savedView === v ? "on" : "", "aria-pressed": String(savedView === v),
-            on: { click: () => { savedView = v; showTab("saved"); } } })));
-        out.push(seg, ...(savedView === "pins"
-          ? section("Pinned folders", folderButtons(data.pins), "folders")
-          : section("Favourites", cards(data.files), "grid")));
-      } else if (listSort !== "newest" && listSort !== "oldest") {
-        out.push(...section("Recently stored", cards(data.files), "grid"));
-      } else {
-        if (tab === "recent") out.push(recentSwitch());
-        const days = new Map();
-        data.files.forEach((f) => {
-          const day = String(f.stored_at || "").slice(0, 10) || "Undated";
-          if (!days.has(day)) days.set(day, []);
-          days.get(day).push(f);
-        });
-        const today = new Date(Date.now() + 5.5 * 36e5);
-        const dayKey = (d) => d.toISOString().slice(0, 10);
-        const yesterday = new Date(today.getTime() - 864e5);
-        const label = (day) => day === dayKey(today) ? "Today" : day === dayKey(yesterday) ? "Yesterday"
-          : day === "Undated" ? day : new Date(day + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-        days.forEach((list, day) => out.push(...section(label(day), cards(list), "grid")));
-        if (!days.size) out.push(...section("Recently stored", [], "grid"));
-        if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
-      }
-      view.replaceChildren(...out);
-      if (tab !== "home") view.prepend(pageTitle(), listTools(view));
+      const page = await fetchPage(tab);
+      if (seq !== pageSeq) return;
+      const json = JSON.stringify(page);
+      if (!saved || saved.json !== json) paintPage(tab, page);
+      pageCache.set(key, { page, json });  // only a reply that drew properly is kept
       arrivePage();
     } catch (e) {
+      if (seq !== pageSeq) return;
+      if (saved) return toast(e.message || "Could not refresh.", "Try again", () => showTab(tab));
       const offline = !navigator.onLine || /fetch|network/i.test(e.message || "");
+      view.dataset.key = "";
       view.replaceChildren(offline
         ? emptyState("No internet connection", "Check your connection and try again.", button("Retry", () => showTab(tab)), true)
         : emptyState("Could not load this", e.message || "Something went wrong.", button("Try again", () => showTab(tab)), true));
@@ -356,6 +435,7 @@
 
   // A menu row with its icon; the chevron comes from the .menu styles.
   const menuRow = (glyph, text, click) => h("button", { on: { click } }, icon(glyph, 20), h("span", { text }));
+  let profileCounts = null;
   let photoUrl = null;  // the owner's Telegram photo, fetched once
   function profileCard(who, username) {
     const avatar = h("button", { className: "avatar", "aria-label": "View profile photo", text: who.charAt(0).toUpperCase() });
@@ -369,10 +449,10 @@
     else api("/api/me/photo").then((r) => r.blob()).then((b) => { photoUrl = URL.createObjectURL(b); showPhoto(); })
       .catch(() => { /* no photo: the initial stays */ });
     const stats = h("div", { className: "stats" });
-    api("/api/home").then((r) => r.json()).then((d) => {
-      stats.replaceChildren(...[[d.count || 0, "Files"], [d.folder_count || 0, "Folders"], [fmtSize(d.size) || "0 B", "Stored"]]
+    const fill = (d) => stats.replaceChildren(...[[d.count || 0, "Files"], [d.folder_count || 0, "Folders"], [fmtSize(d.size) || "0 B", "Stored"]]
         .map(([value, label]) => h("div", {}, h("b", { text: String(value) }), h("small", { text: label }))));
-    }).catch(() => { /* the counts are optional */ });
+    if (profileCounts) fill(profileCounts);  // the last counts, while fresh ones load
+    api("/api/home").then((r) => r.json()).then((d) => { profileCounts = d; fill(d); }).catch(() => { /* the counts are optional */ });
     return h("div", { className: "profile" }, avatar, h("b", { text: who }),
       h("small", { text: username ? "@" + username : "Your personal cloud drive" }), stats);
   }
