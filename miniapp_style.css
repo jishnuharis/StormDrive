@@ -537,3 +537,9 @@ body.guest .desk-side{display:none!important}
 .desk-key span{color:var(--hint);text-align:right}
 :root[data-desktop] :is(#tabs button.on,#tabs button.on .ico,.desk-tree button.on){color:var(--fg)}
 :root[data-desktop] #tabs{border-radius:0;border-width:0 1px 0 0;box-shadow:none;height:14.5rem;align-content:start}
+/* full screen on a computer: stay clear of Telegram's own buttons (both values are 0 otherwise) */
+:root[data-desktop]{--tg-top:calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px))}
+:root[data-desktop] :is(#tabs,.screen){padding-top:calc(.75rem + var(--tg-top))}
+:root[data-desktop] #tabs{height:calc(14.5rem + var(--tg-top))}
+:root[data-desktop] .desk-side{top:calc(14.5rem + var(--tg-top))}
+:root[data-desktop] :is(header,#view){padding-top:calc(.5rem + var(--tg-top))}

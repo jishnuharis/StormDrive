@@ -30,9 +30,22 @@
   wide.addEventListener("change", setDesktop);
   setDesktop();
 
+  // Telegram picks the window size, so on a computer ask for full screen. The choice is remembered.
+  const app = window.Telegram.WebApp;
+  const canFill = ["tdesktop", "macos"].includes(app.platform) && app.isVersionAtLeast?.("8.0");
+  function toggleFullscreen() {
+    if (!canFill) return;
+    pref("fullscreen", app.isFullscreen ? "off" : "on");
+    if (app.isFullscreen) app.exitFullscreen(); else app.requestFullscreen();
+  }
+  if (canFill) {
+    side.append(h("button", { text: "Full screen  (F)", on: { click: toggleFullscreen } }));
+    if (pref("fullscreen") !== "off" && !app.isFullscreen) app.requestFullscreen();
+  }
+
   function shortcutHelp() {
     openSheet("Keyboard shortcuts", [["1 – 5", "Home, Files, Recent, Saved, Settings"], ["/", "Search"], ["U", "Upload"],
-      ["N", "New folder"], ["V", "List or cards"], ["R", "Refresh"], ["Arrows", "Move between files"], ["Space", "Select file"],
+      ["N", "New folder"], ["V", "List or cards"], ["R", "Refresh"], ["F", "Full screen on or off"], ["Arrows", "Move between files"], ["Space", "Select file"],
       ["Ctrl or Shift + click", "Select several or a range"], ["Right-click", "Actions menu"], ["F2", "Rename"],
       ["Delete", "Move to Trash"], ["Backspace", "Up one folder"], ["Esc", "Close or deselect"]]
       .map(([keys, what]) => h("div", { className: "desk-key" }, h("kbd", { text: keys }), h("span", { text: what }))));
@@ -100,6 +113,7 @@
       u: () => $("upload-input").click(),
       n: () => { showTab("files"); newFolder(); },
       r: reload,
+      f: canFill && toggleFullscreen,
       v: () => {
         const next = document.documentElement.dataset.view === "list" ? "cards" : "list";
         pref("view", next);
