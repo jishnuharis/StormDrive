@@ -513,3 +513,27 @@ body:has(#files-main[hidden]) #paste-dock,body.selecting #paste-dock{display:non
 #tabs button{position:relative;z-index:1}
 #tabs button.on .ico{background:transparent}
 .tab-pill{position:absolute;left:0;top:0;border-radius:6.1875rem;background:var(--accent);pointer-events:none;transition:transform .28s var(--ease),width .2s var(--ease)}
+
+/* desktop layout: a wide sidebar with the folder tree, and a denser file area */
+.desk-side{display:none}
+:root[data-desktop] body{padding-left:15rem;padding-bottom:2rem}
+:root[data-desktop] #tabs{width:15rem;bottom:auto;padding:.75rem .5rem .25rem}
+:root[data-desktop] #tabs button{flex-direction:row;justify-content:flex-start;gap:.625rem;min-height:2.5rem;padding:0 .5rem;font-size:.875rem;border-radius:.75rem}
+:root[data-desktop] #tabs button.on{background:var(--line)}
+:root[data-desktop] .tab-pill{display:none}
+:root[data-desktop] .desk-side{display:flex;flex-direction:column;gap:.5rem;position:fixed;left:0;top:14.5rem;bottom:0;width:15rem;z-index:3;padding:.5rem;background:var(--card);border-right:1px solid var(--line)}
+.desk-tree{flex:1;overflow:auto;display:flex;flex-direction:column}
+.desk-tree button{flex:none;min-height:2rem;text-align:left;background:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.desk-tree button.on{background:var(--line)}
+:root[data-desktop] :is(header,main){max-width:90rem}
+:root[data-desktop] .screen{left:15rem}
+:root[data-desktop] :is(.mini,.dock,#toast){left:15.875rem}
+:root[data-desktop] :is(#files,#view .grid){display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.5rem}
+:root[data-desktop][data-view=cards] :is(#files,#view .grid){grid-template-columns:repeat(auto-fill,minmax(11rem,1fr))}
+:root[data-desktop] .picker{align-items:center;justify-content:center}
+:root[data-desktop] .picker-box{max-width:32rem;border-radius:1.25rem}
+body.guest .desk-side{display:none!important}
+.desk-key{display:flex;gap:1rem;justify-content:space-between;padding:.375rem 0;border-bottom:1px solid var(--line)}
+.desk-key span{color:var(--hint);text-align:right}
+:root[data-desktop] :is(#tabs button.on,#tabs button.on .ico,.desk-tree button.on){color:var(--fg)}
+:root[data-desktop] #tabs{border-radius:0;border-width:0 1px 0 0;box-shadow:none;height:14.5rem;align-content:start}
