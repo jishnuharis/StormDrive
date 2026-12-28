@@ -62,15 +62,22 @@
 
 <div id="bar" class="bar" hidden>
   <span id="picked">0 selected</span>
-  <button id="all-btn">All</button><button id="copy-btn">Copy</button><button id="rename-btn">Rename</button><button id="fav-btn">★</button>
-  <button id="move-btn">Move</button>
-  <button id="trash-btn" class="danger">Trash</button>
-  <button id="cancel-btn">Cancel</button>
+  <button id="cancel-btn">Cancel</button><button id="bar-more" aria-label="More actions" aria-expanded="false">⋮</button>
+  <div class="menu" hidden>
+    <button id="fav-btn">Add to favourites</button><button id="share-btn">Share</button><button id="move-btn">Move</button><button id="copy-btn">Copy</button><button id="rename-btn">Rename</button>
+    <button id="all-btn">Select all</button><button id="none-btn">Deselect all</button><button id="invert-btn">Invert selection</button>
+    <button id="trash-btn" class="danger">Move to Trash</button>
+  </div>
 </div>
 
 <div id="folder-bar" class="bar" hidden>
   <span id="folder-picked"></span>
-  <button id="folder-pin">Pin / unpin</button><button id="folder-trash" class="danger">Trash</button><button id="folder-cancel">Cancel</button>
+  <button id="folder-cancel">Cancel</button><button id="folder-more" aria-label="More actions" aria-expanded="false">⋮</button>
+  <div class="menu" hidden>
+    <button id="folder-pin">Pin</button><button id="folder-share">Share</button>
+    <button id="folder-all">Select all</button><button id="folder-none">Deselect all</button><button id="folder-invert">Invert selection</button>
+    <button id="folder-trash" class="danger">Move to Trash</button>
+  </div>
 </div>
 <div id="mini" class="mini" hidden></div>
 <nav id="tabs"><button data-tab="home">Home</button><button data-tab="files">Files</button><button data-tab="recent">Recent</button><button data-tab="saved">Saved</button><button data-tab="more">Settings</button></nav>

@@ -409,3 +409,16 @@ body.guest :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view,#scr
 #view>.row>input[type=search]{flex-basis:100%}
 #view>.row>select{flex:1}
 body:has(#bar:not([hidden])) #upload-btn{display:none}
+#status .empty{justify-content:center;min-height:45vh}
+.folder,.thumb{position:relative}
+.folder>.badge{position:absolute;top:.5rem;right:.5rem;color:var(--accent-text)}
+.thumb>.badge{position:absolute;top:0;right:0;color:var(--accent-text)}
+.bar>.menu{flex-basis:100%;max-height:50vh;overflow-y:auto;margin:0}
+.bar>.menu[hidden]{display:none}
+.bar>.menu>button{display:flex;align-items:center;gap:.75rem}
+#picked,#folder-picked{margin-right:auto}
+.bar{grid-template-columns:1fr auto auto}
+.bar>#picked,.bar>#folder-picked{grid-column:1;margin:0}
+.bar>.menu{grid-column:1/-1}
+.bar>.menu>button>span:not(.ico){flex:1;min-width:0;text-align:left}
+body:has(#folder-bar:not([hidden])) #upload-btn{display:none}

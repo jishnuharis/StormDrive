@@ -271,12 +271,13 @@ def _folder_payload(store: Store, path: str, sort: str, chosen: str,
     totals = store.child_totals(path)
     folders = []
     styles = store.folder_styles()
+    pins = set(store.pins())
     for name in store.list_subfolders(path):
         child = normalize_path(f"{path}/{name}")
         count, size = totals.get(child, (0, 0))
         style = styles.get(child, {})
         folders.append({"name": name, "path": child, "count": count, "size": size,
-                        "color": style.get("color", ""), "icon": style.get("icon", "folder")})
+                        "color": style.get("color", ""), "icon": style.get("icon", "folder"), "pinned": child in pins})
     folders.sort(key=lambda f: f["name"].lower())
     if sort in ("size", "smallest"):
         folders.sort(key=lambda f: f["size"], reverse=sort == "size")

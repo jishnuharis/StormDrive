@@ -44,6 +44,10 @@
   }
 
   const ICONS = {
+    pin: "M9 3h6l-1 6 3 4H7l3-4zM12 13v8", unpin: "M9 3h6l-1 6 3 4H7l3-4zM12 13v8M4 4l16 16",
+    star: "M12 3l2.8 5.7 6.2.9-4.500 4.400 1.1 6.2L12 17.300 6.400 20.200l1.1-6.200L3 9.600l6.200-.900z",
+    share: "M12 15V3M8 7l4-4 4 4M5 12v8h14v-8", edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
+    checkall: "M4 4h16v16H4zM8 12l3 3 5-6", uncheck: "M4 4h16v16H4z", invert: "M4 4h16v16H4zM4 20L20 4",
     home: "M3 11l9-8 9 8M5 10v10h14V10", files: "M3 6h6l2 3h10v11H3z", recent: "M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 3",
     saved: "M6 3h12v18l-6-4-6 4z", more: "M5 12h.01M12 12h.01M19 12h.01", upload: "M12 17V5M6 11l6-6 6 6M5 20h14",
     photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M3 6h13v12H3zM16 10l5-3v10l-5-3", audio: "M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0M20 16a3 3 0 11-6 0 3 3 0 016 0",
@@ -74,7 +78,8 @@
   const FOLDER_ICONS = ["folder", "star", "photo", "audio", "document", "video"];
   function folderTile(name, detail, open, style = {}) {
     return h("button", { className: "folder" + (style.color ? " tone-" + style.color : ""), on: { click: open } },
-      icon(style.icon || "folder"), h("span", { text: name }), h("small", { text: detail }));
+      icon(style.icon || "folder"), h("span", { text: name }), h("small", { text: detail }),
+      style.pinned ? h("span", { className: "badge", title: "Pinned" }, icon("pin", 14)) : "");
   }
   // A ring showing what the stored bytes are made of. There is no quota, so no "percent full".
   const RING = 2 * Math.PI * 40;
@@ -138,14 +143,26 @@
 
   // Loading and empty states stay in the page; messages go to a toast at the bottom.
   function setStatus(text) {
-    const inline = !text || /^(Loading|Nothing|Searching)/.test(text);
+    const inline = !text || /^(Loading|Nothing|Searching|No matches)/.test(text);
     if (!inline) toast(text);
     const box = $("status");
     box.textContent = inline ? text : "";
     box.hidden = !box.textContent;
     box.classList.toggle("loading", /^Loading/.test(box.textContent));
-    if (box.textContent === "Nothing here yet." && state.mode === "folder") {
-      box.append(h("button", { text: "Upload a file", on: { click: () => $("upload-input").click() } }));
+    if (box.textContent === "No matches.") {
+      box.replaceChildren(emptyState("No matches", "Try a different word or filter.", button("Clear search", () => {
+        $("q").value = ""; $("q").dispatchEvent(new Event("input")); })));
+    } else if (box.textContent === "Nothing here yet." && state.mode === "folder") {
+      const chip = document.querySelector(".chip.on");
+      if (chip && chip.dataset.filter !== "all") {
+        box.replaceChildren(emptyState(`No ${chip.textContent.toLowerCase()} here`, "This folder has none of this type.",
+          button("Show all", () => document.querySelector('.chip[data-filter="all"]').click())));
+      } else {
+        const card = emptyState("This folder is empty", "Upload a file or create a folder.",
+          h("button", { className: "primary", text: "Upload", on: { click: () => $("upload-input").click() } }));
+        card.append(button("New folder", openFolderPanel));
+        box.replaceChildren(card);
+      }
     }
   }
   let toastTimer = 0;

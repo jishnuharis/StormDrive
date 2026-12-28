@@ -55,6 +55,10 @@
     const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24), durationBadge(f.duration));
     Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
     const tick = h("span", { className: "tick", text: "✓" });
+    if (f.favourite) {
+      card.dataset.fav = "1";
+      thumb.append(h("span", { className: "badge", title: "Favourite" }, icon("star", 12)));
+    }
     const tag = f.tags && f.tags.length ? "#" + f.tags[0] : "";
     const dot = f.name.lastIndexOf("."), cut = dot > 0 ? dot : f.name.length;
     card.append(thumb, tick, h("div", { className: "meta" }, f.name.slice(0, cut), h("span", { className: "ext", text: f.name.slice(cut) })),
@@ -258,7 +262,9 @@
     const tile = folderTile(f.name, `${f.count} files${f.size ? " · " + fmtSize(f.size) : ""}`, () => {
       if (held) { held = false; return; }
       if (pickedFolders.size) toggleFolder(f.path, tile); else loadFolder(f.path);
-    }, { color: f.color, icon: f.icon });
+    }, { color: f.color, icon: f.icon, pinned: f.pinned });
+    tile.dataset.path = f.path;
+    tile.dataset.pinned = f.pinned ? "1" : "";
     tile.addEventListener("pointerdown", () => {
       held = false;
       timer = setTimeout(() => { held = true; buzz(); endSelecting(); toggleFolder(f.path, tile); }, LONG_PRESS_MS);

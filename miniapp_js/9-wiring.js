@@ -74,7 +74,57 @@
     if (sheet.hidden || e.target.closest("#tools-btn") || (e.target.closest("#folder-tools") && !e.target.closest("button"))) return;
     setToolsOpen(false);
   });
-  $("folder-pin").addEventListener("click", () => actOnFolders("/api/pin"));
+  const label = (id, glyph, text) => $(id).replaceChildren(icon(glyph, 20), h("span", { text }));
+  [["share-btn", "share", "Share"], ["move-btn", "folder", "Move"], ["copy-btn", "copy", "Copy"], ["rename-btn", "edit", "Rename"],
+    ["all-btn", "checkall", "Select all"], ["none-btn", "uncheck", "Deselect all"], ["invert-btn", "invert", "Invert selection"],
+    ["trash-btn", "trash", "Move to Trash"], ["folder-share", "share", "Share"], ["folder-all", "checkall", "Select all"],
+    ["folder-none", "uncheck", "Deselect all"], ["folder-invert", "invert", "Invert selection"],
+    ["folder-trash", "trash", "Move to Trash"]].forEach((row) => label(...row));
+  // The labels follow what is selected: pin or unpin, add or remove.
+  const menuLabels = () => {
+    const tiles = [...document.querySelectorAll("#folders .folder.picked")];
+    const pinned = tiles.length > 0 && tiles.every((t) => t.dataset.pinned);
+    label("folder-pin", pinned ? "unpin" : "pin", pinned ? "Unpin" : "Pin");
+    const picked = [...document.querySelectorAll(".file.picked")];
+    const fav = picked.length > 0 && picked.every((c) => c.dataset.fav);
+    label("fav-btn", "star", fav ? "Remove from favourites" : "Add to favourites");
+    $("share-btn").disabled = $("rename-btn").disabled = state.picked.size !== 1;
+    $("folder-share").disabled = pickedFolders.size !== 1;
+  };
+  ["bar-more", "folder-more"].forEach((id) => $(id).addEventListener("click", () => {
+    const menu = $(id).parentNode.querySelector(".menu");
+    menuLabels();
+    menu.hidden = !menu.hidden;
+    $(id).setAttribute("aria-expanded", String(!menu.hidden));
+  }));
+  document.querySelectorAll("#bar .menu, #folder-bar .menu").forEach((menu) => menu.addEventListener("click", () => { menu.hidden = true; }));
+  $("share-btn").addEventListener("click", () => openShareSheet({ id: [...state.picked][0] }));
+  $("folder-share").addEventListener("click", () => openShareSheet({ path: [...pickedFolders][0] }));
+  $("none-btn").addEventListener("click", () => { state.picked = new Set(); refreshCards(); updateBar(); });
+  $("invert-btn").addEventListener("click", () => {
+    document.querySelectorAll(`${state.tab === "files" ? "#files" : "#view"} .file:not([hidden])`).forEach((c) => {
+      const id = Number(c.dataset.id);
+      if (!state.picked.delete(id)) state.picked.add(id);
+    });
+    refreshCards(); updateBar();
+  });
+  const pickFolders = (want) => document.querySelectorAll("#folders .folder").forEach((t) => {
+    if (want(pickedFolders.has(t.dataset.path)) !== pickedFolders.has(t.dataset.path)) toggleFolder(t.dataset.path, t);
+  });
+  $("folder-all").addEventListener("click", () => pickFolders(() => true));
+  $("folder-none").addEventListener("click", clearFolders);
+  $("folder-invert").addEventListener("click", () => pickFolders((on) => !on));
+  // Pin only what is not pinned yet, or unpin when all of them are.
+  $("folder-pin").addEventListener("click", async () => {
+    const tiles = [...document.querySelectorAll("#folders .folder.picked")];
+    const unpin = tiles.every((t) => t.dataset.pinned);
+    try {
+      for (const t of tiles) if (unpin || !t.dataset.pinned) await postJson("/api/pin", { path: t.dataset.path });
+      setStatus(unpin ? "Unpinned." : "Pinned.");
+    } catch (e) { showError(e); }
+    clearFolders();
+    reload();
+  });
   $("folder-trash").addEventListener("click", () => actOnFolders("/api/folder/trash", "Move these folders and everything in them to Trash?"));
   $("folder-cancel").addEventListener("click", clearFolders);
   $("tabs").addEventListener("click", clearFolders);
