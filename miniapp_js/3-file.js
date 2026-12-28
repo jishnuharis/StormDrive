@@ -168,6 +168,7 @@
       const url = await playableUrl(id);
       if (seq !== viewSeq) return;
       const media = h(tag, { className: "preview", controls: "", playsinline: "", preload: "metadata", src: url });
+      media.autoplay = tag === "video" && pref("autoplay") === "on";
       closeMini();
       document.querySelectorAll("#sheet audio").forEach(killMedia);
       media.addEventListener("loadedmetadata", () => {

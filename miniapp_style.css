@@ -403,3 +403,5 @@ body.guest :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view,#scr
 .filehead .dur{right:.125rem;bottom:.125rem;padding:0 .25rem;font-size:.5625rem}
 .filehead .dur::before{display:none}
 [data-ext="off"] .file .ext,[data-sizes="off"] .file .size{display:none}
+[data-imgbg="light"] img.preview{background:#fff}
+[data-imgbg="checker"] img.preview{background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/20px 20px}

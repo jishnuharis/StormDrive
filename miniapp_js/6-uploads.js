@@ -32,7 +32,7 @@
       try {
         return await fetch(url, { ...init, signal: item.ctrl.signal });
       } catch (e) {
-        if (e.name === "AbortError" || attempt >= 3) throw e;
+        if (e.name === "AbortError" || attempt >= Number(pref("retries") || 3)) throw e;
         await sleep(1000 * 2 ** attempt);
       }
     }
@@ -193,7 +193,8 @@
     try {
       const { folders } = await (await api("/api/folders")).json();
       const pick = h("select", {}, ...[...new Set(["Root", ...folders])].map((f) => h("option", { value: f, text: f })));
-      pick.value = state.path;
+      const want = { Root: "Root", last: pref("lastdest") }[pref("updest")];
+      pick.value = want === "Root" || folders.includes(want) ? want : state.path;
       let chosen = [...files];
       const list = h("div", {});
       const start = h("button", { className: "primary", text: "Start upload", on: { click: () => uploadFiles(chosen, pick.value || "Root") } });
@@ -209,6 +210,7 @@
   }
 
   function uploadFiles(files, folder) {
+    pref("lastdest", folder);
     files.forEach((file) => {
       const tooBig = file.size > 50e6;
       queue.push({ file, folder, force: false, tooBig, uploadId: null, progress: 0, paused: false, finishing: false,
