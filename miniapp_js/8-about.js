@@ -50,6 +50,38 @@
     $("screen-body").append(h("div", { className: "info", text: "Is this your drive? Close it and reopen it from your bot." }));
   }
 
+  let settingsQuery = "";
+  const KEYWORDS = { "Default playback speed": "audio video", "Show file extensions": "filename", "Show file sizes": "display",
+    "Clear playback positions": "history resume pdf page cache", "Reset preferences": "default", "Theme": "dark light",
+    "Play next track": "repeat audio" };
+  // Filters the rows in place; a section with no match hides with its heading.
+  function settingsSearch() {
+    const input = h("input", { type: "search", placeholder: "Search settings", "aria-label": "Search settings" });
+    const none = h("div", { className: "info", text: "No settings match." });
+    const apply = () => {
+      settingsQuery = input.value;
+      const q = input.value.trim().toLowerCase();
+      let found = false;
+      document.querySelectorAll("#view .menu").forEach((menu) => {
+        const title = menu.previousElementSibling?.tagName === "H3" ? menu.previousElementSibling : null;
+        let any = false;
+        [...menu.children].forEach((row) => {
+          const label = (row.querySelector("span") || row).textContent;
+          const show = !q || `${title?.textContent} ${label} ${KEYWORDS[label] || ""}`.toLowerCase().includes(q);
+          row.style.display = show ? "" : "none";
+          any = any || show;
+        });
+        [menu, title].forEach((el) => { if (el) el.style.display = any ? "" : "none"; });
+        found = found || any;
+      });
+      none.style.display = found ? "none" : "";
+    };
+    input.value = settingsQuery;
+    input.addEventListener("input", apply);
+    queueMicrotask(apply);  // after the rows are on the page
+    return [input, none];
+  }
+
   function moreView() {
     const user = window.Telegram.WebApp.initDataUnsafe.user || {};
     const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "StormDrive";
@@ -82,12 +114,21 @@
       ...[...$("sort").options].map((o) => h("option", { value: o.value, text: o.text })));
     order.value = state.sort;
     order.addEventListener("change", () => { pref("sort", order.value); applySort(); loadFolder(state.path); });
+    const speed = h("select", { "aria-label": "Default playback speed" },
+      ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
+    speed.value = pref("speed") || "1";
+    speed.addEventListener("change", () => pref("speed", speed.value));
+    const clearPositions = menuRow("trash", "Clear playback positions", () => {
+      try { Object.keys(localStorage).filter((k) => /^(at|pdf):/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* nothing to clear */ }
+      setStatus("Video, audio and PDF positions cleared.");
+    });
     const clearStored = (label, key, done) => menuRow("trash", label, () => {
       try { localStorage.removeItem(key); } catch (e) { /* nothing to clear */ }
       setStatus(done);
     });
     return [
       profile,
+      ...settingsSearch(),
       ...section("Manage", [menuRow("trash", "Trash", openTrash), menuRow("link", "Shared links", openShares),
         menuRow("copy", "Duplicate cleaner", openDuplicates), menuRow("folder", "All folders", openFolders), menuRow("recent", "Timeline", () => openTimeline())], "menu"),
       ...section("Storage", [menuRow("chart", "Storage analytics", () => openStorage()), menuRow("sliders", "Largest folders", openLargest), menuRow("recent", "Recently opened", () => openActivity("opened")), menuRow("download", "Download history", openDownloads), menuRow("cloud", "Backup status", openBackup)], "menu"),
@@ -95,22 +136,25 @@
         segment("Text size", "text", [["small", "Small"], ["default", "Medium"], ["large", "Large"]], "default"),
         flip("Grid layout", "view", "grid", "list", "list"),
         flip("High contrast", "contrast", "high", "default", "default"),
-        flip("Reduce motion", "motion", "reduced", "default", "default")], "menu"),
+        flip("Reduce motion", "motion", "reduced", "default", "default"),
+        flip("Show file extensions", "ext", "on", "off", "on"),
+        flip("Show file sizes", "sizes", "on", "off", "on")], "menu"),
       ...section("Behaviour", [
         segment("Start screen", "start", [["home", "Home"], ["files", "Files"]], "home"),
         h("div", { className: "setting" }, h("span", { text: "Default sort" }), order),
         flip("Show thumbnails", "thumbs", "on", "off", "on"),
         flip("Ask before Trash", "confirm", "on", "off", "on"),
         flip("Play next track", "autonext", "on", "off", "on"),
+        h("div", { className: "setting" }, h("span", { text: "Default playback speed" }), speed),
         flip("Haptics", "haptics", "on", "off", "on"),
         button("Reset preferences", () => {
           pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
-          [["theme", "system"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
+          [["theme", "system"], ["ext", "on"], ["sizes", "on"], ["speed", "1"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); applySort(); loadFolder(state.path); showTab("more");
         })], "menu"),
       ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),
-        clearStored("Clear download history", "downloads", "Download history cleared.")], "menu"),
+        clearStored("Clear download history", "downloads", "Download history cleared."), clearPositions], "menu"),
       h("div", { className: "menu" }, menuRow("info", "About StormDrive", openAbout)),
       h("div", { className: "info", text: "Back up and restore in the bot chat." }),
     ];

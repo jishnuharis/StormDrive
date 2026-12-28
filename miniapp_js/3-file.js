@@ -177,8 +177,9 @@
       media.addEventListener("timeupdate", () => { if (media.currentTime) pref(`at:${id}`, String(Math.floor(media.currentTime))); });
       media.dataset.name = document.querySelector(`.file[data-id="${id}"] .meta`)?.textContent || "";
       const speed = h("select", { "aria-label": "Playback speed" },
-        ...[0.5, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
-      speed.value = "1";
+        ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
+      speed.value = pref("speed") || "1";
+      media.defaultPlaybackRate = media.playbackRate = Number(speed.value);
       speed.addEventListener("change", () => { media.defaultPlaybackRate = media.playbackRate = Number(speed.value); });
       const loop = h("button", { text: "Repeat off", on: { click: () => {
         media.loop = !media.loop;

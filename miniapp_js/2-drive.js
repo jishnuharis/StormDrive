@@ -55,8 +55,10 @@
     const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24), durationBadge(f.duration));
     Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
     const tick = h("span", { className: "tick", text: "✓" });
-    const sub = [fmtSize(f.size), f.tags && f.tags.length ? "#" + f.tags[0] : ""].filter(Boolean).join("  ");
-    card.append(thumb, tick, h("div", { className: "meta", text: f.name }), h("div", { className: "meta sub", text: sub }));
+    const tag = f.tags && f.tags.length ? "#" + f.tags[0] : "";
+    const dot = f.name.lastIndexOf("."), cut = dot > 0 ? dot : f.name.length;
+    card.append(thumb, tick, h("div", { className: "meta" }, f.name.slice(0, cut), h("span", { className: "ext", text: f.name.slice(cut) })),
+      h("div", { className: "meta sub" }, h("span", { className: "size", text: fmtSize(f.size) || "" }), tag ? "  " + tag : ""));
 
     let from = null, moved = 0;
     const settle = () => { from = null; moved = 0; card.style.transform = ""; delete card.dataset.swipe; };

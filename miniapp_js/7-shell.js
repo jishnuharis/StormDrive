@@ -54,7 +54,7 @@
   function applyPrefs() {
     document.documentElement.dataset.theme = pref("theme") || "dark";
     document.documentElement.dataset.view = pref("view") || "list";
-    ["text", "contrast", "motion"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
+    ["text", "contrast", "motion", "ext", "sizes"].forEach((k) => { document.documentElement.dataset[k] = pref(k) || "default"; });
     applyAccent(pref("accent"));
   }
   document.querySelectorAll("#tabs button").forEach((b) => b.prepend(icon(b.dataset.tab === "more" ? "gear" : b.dataset.tab)));

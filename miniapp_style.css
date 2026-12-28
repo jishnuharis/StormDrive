@@ -402,3 +402,4 @@ body.guest :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view,#scr
 :root[data-view=list] .thumb .dur::before{display:none}
 .filehead .dur{right:.125rem;bottom:.125rem;padding:0 .25rem;font-size:.5625rem}
 .filehead .dur::before{display:none}
+[data-ext="off"] .file .ext,[data-sizes="off"] .file .size{display:none}
