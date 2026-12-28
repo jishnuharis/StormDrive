@@ -234,10 +234,11 @@
       const input = h("input", { type: "radio", name: "share-expiry", value, checked: i === 1 });
       return { input, hours, once: value === "once", row: h("label", { className: "radio-row" }, input, h("span", { text: label })) };
     });
+    const pass = h("input", { type: "password", maxlength: "64", autocomplete: "new-password", placeholder: "Password (optional)", "aria-label": "Link password" });
     const make = async () => {
       const choice = radios.find((r) => r.input.checked) || radios[1];
       try {
-        const { url } = await postJson("/api/share", { ...target, hours: choice.hours, once: choice.once });
+        const { url } = await postJson("/api/share", { ...target, hours: choice.hours, once: choice.once, password: pass.value });
         const copy = () => navigator.clipboard.writeText(url).then(() => setStatus("Link copied."), () => setStatus("Select the link to copy it."));
         const send = () => window.Telegram.WebApp.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(url));
         out.replaceChildren(h("div", { className: "share-url", text: url }),
@@ -249,6 +250,7 @@
       h("div", { className: "sheet-head" }, icon("share", 26), h("b", { text: "Create share link" }),
         h("small", { text: "Set an expiry time for the link" })),
       h("div", { className: "menu radios" }, ...radios.map((r) => r.row)),
+      h("div", { className: "field" }, pass),
       h("div", { className: "actions" }, h("button", { className: "primary", text: "Create link", on: { click: make } }),
         h("button", { text: "Cancel", on: { click: closeSheet } })),
       out,

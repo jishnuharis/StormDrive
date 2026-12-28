@@ -19,6 +19,8 @@ from telegram.ext import (
 )
 
 import archive
+import docindex
+import fetchurl
 from commands import rule_command
 import miniapp
 from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
@@ -158,7 +160,9 @@ def main() -> None:
     app.add_handler(CommandHandler("rule", rule_command, filters=owner))
     app.add_handler(CommandHandler("check", archive.check_command, filters=owner))
     app.add_handler(ChatMemberHandler(archive.protect_archive_group, ChatMemberHandler.CHAT_MEMBER))
+    app.add_handler(CommandHandler("save", fetchurl.save_command, filters=owner))
     archive.register_jobs(app)
+    docindex.register_jobs(app)
     log.info("StormDrive started at %s", datetime.now(IST).isoformat(timespec="seconds"))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 

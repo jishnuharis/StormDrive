@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS folder_shares (
     once       INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS doc_text (message_id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS link_options (token TEXT PRIMARY KEY, password TEXT, opens INTEGER NOT NULL DEFAULT 0);
+
 CREATE TABLE IF NOT EXISTS size_history (
     day         TEXT PRIMARY KEY,
     total_bytes INTEGER NOT NULL,
@@ -485,6 +488,9 @@ class Store:
         elif q:  # one or two characters are too short for the trigram index
             where.append("instr(fold(filename || ' ' || COALESCE(tags, '') || ' ' || COALESCE(note, '')), ?) > 0")
             args.append(q)
+        if q:  # also match the text inside documents
+            where[-1] = f"({where[-1]} OR message_id IN (SELECT message_id FROM doc_text WHERE instr(body, ?) > 0))"
+            args.append(q)
         if folder is not None:
             path = normalize_path(folder)
             where.append(_folder_prefix_clause())
@@ -751,6 +757,26 @@ class Store:
                 "WHERE message_id = ?",
                 (int(message_id),),
             )
+
+    def set_doc_text(self, message_id: int, body: str) -> None:
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO doc_text VALUES (?, ?)", (message_id, body.lower()))
+
+    def indexed_ids(self) -> set[int]:
+        return {r[0] for r in self._query("SELECT message_id FROM doc_text")}
+
+    def set_link_password(self, token: str, hashed: str) -> None:
+        with self._tx() as c:
+            c.execute("INSERT OR REPLACE INTO link_options VALUES (?, ?, 0)", (token, hashed))
+
+    def link_info(self, token: str) -> tuple[str | None, int]:
+        rows = self._query("SELECT password, opens FROM link_options WHERE token = ?", (token,))
+        return (rows[0][0], rows[0][1]) if rows else (None, 0)
+
+    def count_open(self, token: str) -> None:
+        with self._tx() as c:
+            c.execute("INSERT INTO link_options VALUES (?, NULL, 1) "
+                      "ON CONFLICT(token) DO UPDATE SET opens = opens + 1", (token,))
 
     def find_by_share_token(self, token: str) -> dict | None:
         if not token:

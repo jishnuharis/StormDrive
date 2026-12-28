@@ -106,7 +106,7 @@
         const expires = item.expires_at ? "expires " + String(item.expires_at).slice(0, 16).replace("T", " ") : "no expiry";
         return h("div", { className: "share-row" },
           h("div", { className: "label", text: title }),
-          h("div", { className: "info", text: `${item.once ? "One-time link, " : ""}${expires}` }),
+          h("div", { className: "info", text: `${item.once ? "One-time link, " : ""}${item.protected ? "password, " : ""}${expires}, opened ${item.opens || 0} times` }),
           h("div", { className: "actions" }, btn("Copy link", copy),
             btn("Send", () => window.Telegram.WebApp.openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(item.url))),
             btn("Revoke", async () => {

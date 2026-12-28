@@ -239,12 +239,12 @@ def register(app: web.Application, ctx: Context) -> None:
     async def zip_token(request):
         body = await ctx.json(request) or {}
         folder, ids = body.get("folder"), body.get("ids")
+        folders = [folder] if isinstance(folder, str) else body.get("folders")
+        folders = [f for f in folders if isinstance(f, str) and f] if isinstance(folders, list) else []
         records = [r for r in ctx.store.all_files() if not r.get("deleted_at")]
-        if isinstance(folder, str):
-            records = [r for r in records if r["folder"] == folder or r["folder"].startswith(folder + "/")]
-        else:
-            wanted = {i for i in ids if isinstance(i, int)} if isinstance(ids, list) else set()
-            records = [r for r in records if r["message_id"] in wanted]
+        wanted = {i for i in ids if isinstance(i, int)} if isinstance(ids, list) else set()
+        records = [r for r in records if r["message_id"] in wanted
+                   or any(r["folder"] == f or r["folder"].startswith(f + "/") for f in folders)]
         if not records:
             return _bad("There is nothing to zip.", 404)
         sizes = [r.get("file_size") for r in records]
@@ -262,8 +262,8 @@ def register(app: web.Application, ctx: Context) -> None:
             target, used = Path(folder) / "files.zip", set()
             with zipfile.ZipFile(target, "w") as archive:  # stored, not compressed: fast
                 for rec in records:
-                    path = _cache_file(rec["message_id"])
-                    if not path.exists() and not await _fetch(rec, path):
+                    path = Path(folder) / str(rec["message_id"])  # never the shared video cache
+                    if not await _fetch(rec, path):
                         return _bad(f"Could not fetch {rec['filename']}. Try again.", 502)
                     name = download_name(rec).replace("/", "_").replace("\\", "_")
                     parent = rec["folder"].removeprefix("Root").strip("/")
@@ -273,6 +273,7 @@ def register(app: web.Application, ctx: Context) -> None:
                     used.add(arc.lower())
                     info = zipfile.ZipInfo(arc)  # fixed date, so a resumed download matches
                     await asyncio.to_thread(archive.writestr, info, path.read_bytes())
+                    path.unlink()
             size = target.stat().st_size
             headers = {"Content-Type": "application/zip", "Cache-Control": "private, no-store",
                        "Accept-Ranges": "bytes", "Content-Disposition": 'attachment; filename="stormdrive.zip"'}

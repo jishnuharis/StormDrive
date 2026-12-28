@@ -10,13 +10,14 @@ from pathlib import Path
 from paths import child_path, parent_path
 from screens import show_listing, show_panel, show_results
 from session import _remember, clear_prompt, owner_only, st_for
+from sharing import try_password
 from store import Store
 from telegram import Update
 from telegram.ext import ContextTypes
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not owner_only(update):
+    if await try_password(update, context) or not owner_only(update):
         return
     uid = update.effective_user.id
     st = st_for(uid)

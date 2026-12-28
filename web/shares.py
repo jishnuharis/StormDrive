@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from aiohttp import web
+import asyncio
 import services
+import sharepass
 from dbthread import db as _db
 
 from web.common import (
@@ -35,6 +37,10 @@ def register(app: web.Application, ctx: Context) -> None:
             return _bad("Bad request.")
         if hours not in SHARE_HOURS:
             return _bad("Pick 1 hour, 1 day or 7 days.")
+        password = str(body.get("password") or "").strip()
+        if password and not 4 <= len(password) <= 64:
+            return _bad("Use a password of 4 to 64 characters.")
+        hashed = await asyncio.to_thread(sharepass.hash_password, password) if password else None
         try:
             if "path" in body:
                 path = _safe_path(body["path"])
@@ -45,6 +51,8 @@ def register(app: web.Application, ctx: Context) -> None:
                 start = "f_" + await _db(services.share_file, store, body.get("id"), hours, once)
         except services.ServiceError as err:
             return _bad(err.message, err.status)
+        if hashed:
+            await _db(store.set_link_password, start[2:], hashed)
         return web.json_response({"url": f"https://t.me/{username}?start={start}"})
 
     async def shares(_request):
@@ -56,6 +64,9 @@ def register(app: web.Application, ctx: Context) -> None:
                  for r in await _db(store.active_file_shares)]
         folders = [{"path": r["path"], "expires_at": r["expires_at"], "once": bool(r["once"]),
                     "url": link("d_" + r["token"])} for r in await _db(store.active_folder_shares)]
+        for item in files + folders:
+            hashed, item["opens"] = await _db(store.link_info, item["url"].split("?start=")[1][2:])
+            item["protected"] = bool(hashed)
         return web.json_response({"files": files, "folders": folders})
 
     async def revoke_share(request):

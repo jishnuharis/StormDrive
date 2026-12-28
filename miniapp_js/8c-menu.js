@@ -114,6 +114,7 @@
     openDrop([
       total && item("cut", "Cut", () => take("cut")),
       total && item("copy", "Copy", () => take("copy")),
+      total && item("download", "Download as ZIP", () => downloadZip({ ids: files, folders })),
       clip && one && onlyFolders && item("paste", "Paste into folder", () => paste(folders[0])),
       total && item("folder", "Move to…", () => (onlyFiles ? openPicker() : moveFolders())),
       one && item("sliders", "Properties", () => subMenu("Properties", selectionMenu, [
@@ -150,6 +151,7 @@
     openDrop([
       item("checkall", "Select items", () => { state.selecting = true; updateBar(); refreshCards(); }),
       item("folder", "New folder", newFolder),
+      item("download", "Download folder as ZIP", () => downloadZip({ folder: state.path })),
       item("upload", "Upload file", () => $("upload-input").click()),
       clip && item("paste", "Paste", () => paste()),
       item("sliders", "Sort by", sortMenu),

@@ -10,7 +10,7 @@ import views
 from config import RECENT_N
 from screens import home, show_results
 from session import _remember, owner_only, st_for, user_state
-from sharing import _open_folder_share, _open_share
+from sharing import _open_folder_share, _open_share, forget_prompt
 from store import Store
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.ext import ContextTypes
@@ -31,6 +31,7 @@ def _about_button(update: Update) -> InlineKeyboardMarkup | None:
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     args = context.args or []
+    forget_prompt(update.effective_user.id)
     if args and args[0].startswith("d_"):
         uid, now = update.effective_user.id, time.monotonic()
         if now - _last_folder_share.get(uid, float("-inf")) < FOLDER_SHARE_COOLDOWN:
