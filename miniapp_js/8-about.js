@@ -86,44 +86,46 @@
     const user = window.Telegram.WebApp.initDataUnsafe.user || {};
     const who = [user.first_name, user.last_name].filter(Boolean).join(" ") || "StormDrive";
     const profile = profileCard(who, user.username);
-    // Redraws the settings page in place: the scroll position and the control that was pressed stay put.
-    const redraw = (focusKey) => {
-      const y = window.scrollY;
-      showTab("more");
-      window.scrollTo(0, y);
-      if (focusKey) $("view").querySelector(`[data-k="${focusKey}"]`)?.focus({ preventScroll: true });
-    };
-    const set = (key, value) => { pref(key, value); applyPrefs(); redraw(key); };
+    // Every control keeps itself in step with its stored value. A change updates those controls in
+    // place, so nothing is rebuilt: the page keeps its scroll position and the pressed control keeps focus.
+    const syncs = [];
+    const track = (el, sync) => { syncs.push(sync); sync(); return el; };
+    const syncAll = () => syncs.forEach((sync) => sync());
+    settingsSync = syncAll;
+    const set = (key, value) => { pref(key, value); applyPrefs(); syncAll(); };
     const toggle = (key, a, b) => () => set(key, pref(key) === a ? b : a);
     const flip = (label, key, on, off, fallback) => {
-      const active = (pref(key) || fallback) === on;
-      return h("button", { className: "setting", role: "switch", "aria-checked": String(active), "data-k": key, on: { click: () => set(key, active ? off : on) } },
+      const btn = h("button", { className: "setting", role: "switch", "data-k": key,
+        on: { click: () => set(key, (pref(key) || fallback) === on ? off : on) } },
         h("span", { text: label }), h("span", { className: "switch" }));
+      return track(btn, () => btn.setAttribute("aria-checked", String((pref(key) || fallback) === on)));
     };
-    const current = pref("theme") || "dark";
-    const accent = accentValue(pref("accent"));
+    const custom = h("input", { type: "color", className: "swatch-custom", title: "Custom colour", "aria-label": "Custom accent colour",
+      on: { change: (e) => setAccent(e.target.value) } });
     const accentRow = h("div", { className: "setting" }, h("span", { text: "Accent colour" }), h("div", { className: "swatches" },
-      ...ACCENT_PRESETS.map(([name, hex]) => h("button", {
-        className: "swatch", title: name, "aria-label": name + " accent", "aria-pressed": String(hex === accent),
-        style: `background:${hex}`, on: { click: () => setAccent(hex) },
-      })),
-      h("input", { type: "color", className: "swatch-custom", value: accent, title: "Custom colour",
-        "aria-label": "Custom accent colour", on: { change: (e) => setAccent(e.target.value) } })));
+      ...ACCENT_PRESETS.map(([name, hex]) => {
+        const sw = h("button", { className: "swatch", title: name, "aria-label": name + " accent", style: `background:${hex}`,
+          on: { click: () => setAccent(hex) } });
+        return track(sw, () => sw.setAttribute("aria-pressed", String(hex === accentValue(pref("accent")))));
+      }),
+      track(custom, () => { custom.value = accentValue(pref("accent")); })));
     const themes = h("div", { className: "setting" }, h("span", { text: "Theme" }), h("div", { className: "segment" },
-      ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) =>
-        h("button", { text, className: v === current ? "on" : "", "aria-pressed": String(v === current), "data-k": "theme", on: { click: () => set("theme", v) } }))));
-    const segment = (label, key, options, fallback) => {
-      const now = pref(key) || fallback;
-      return h("div", { className: "setting" }, h("span", { text: label }), h("div", { className: "segment" },
-        ...options.map(([v, text]) => h("button", { text, className: v === now ? "on" : "", "aria-pressed": String(v === now), "data-k": key, on: { click: () => set(key, v) } }))));
-    };
+      ...[["system", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, text]) => {
+        const b = h("button", { text, "data-k": "theme", on: { click: () => set("theme", v) } });
+        return track(b, () => { const on = (pref("theme") || "dark") === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+      })));
+    const segment = (label, key, options, fallback) => h("div", { className: "setting" }, h("span", { text: label }), h("div", { className: "segment" },
+      ...options.map(([v, text]) => {
+        const b = h("button", { text, "data-k": key, on: { click: () => set(key, v) } });
+        return track(b, () => { const on = (pref(key) || fallback) === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+      })));
     const order = h("select", { "aria-label": "Default sort" },
       ...[...$("sort").options].map((o) => h("option", { value: o.value, text: o.text })));
-    order.value = state.sort;
+    track(order, () => { order.value = state.sort; });
     order.addEventListener("change", () => { pref("sort", order.value); applySort(); loadFolder(state.path); });
     const speed = h("select", { "aria-label": "Default playback speed" },
       ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
-    speed.value = pref("speed") || "1";
+    track(speed, () => { speed.value = pref("speed") || "1"; });
     speed.addEventListener("change", () => pref("speed", speed.value));
     const clearPositions = menuRow("trash", "Clear playback positions", () => {
       try { Object.keys(localStorage).filter((k) => /^(at|pdf):/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* nothing to clear */ }
@@ -158,7 +160,7 @@
           pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
           [["theme", "dark"], ["ext", "on"], ["sizes", "on"], ["speed", "1"], ["updest", "current"], ["retries", "3"], ["autoplay", "off"], ["imgbg", "default"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
-          applyPrefs(); applySort(); loadFolder(state.path); redraw();
+          applyPrefs(); applySort(); loadFolder(state.path); syncAll();
         })], "menu"),
       ...extraSettings(),
       ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),

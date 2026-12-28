@@ -46,10 +46,11 @@
     for (let k = 1; k <= 10 && contrast(text, card) < 4.5; k++) text = mix(hex, fg, k / 10);
     style.setProperty("--accent-text", text);
   }
+  let settingsSync = null;  // refreshes the open settings page's controls, when it is open
   function setAccent(hex) {
     pref("accent", accentValue(hex));
     applyAccent(hex);
-    showTab("more");
+    settingsSync?.();
   }
   function applyPrefs() {
     document.documentElement.dataset.theme = pref("theme") || "dark";

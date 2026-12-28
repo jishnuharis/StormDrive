@@ -389,6 +389,9 @@ button{transition:transform .2s var(--ease),background-color .2s var(--ease),col
 #tabs .ico,.switch,.switch::after{transition:transform .2s var(--ease),background-color .2s var(--ease)}
 .stage img{transition:transform .2s ease-out}
 .stage img.dragging{transition:none}
+/* press: every button sinks and brightens while held, then springs back on release */
+button,[role=button]{transition:transform .32s cubic-bezier(.34,1.56,.64,1),background-color .2s var(--ease),color .2s var(--ease),opacity .2s var(--ease),filter .2s var(--ease),box-shadow .2s var(--ease)}
+button:active:not(:disabled),[role=button]:active{transform:scale(.94);filter:brightness(1.12);transition-duration:.08s}
 .picker,.screen,#toast{transition:opacity .22s var(--ease),visibility .22s}
 /* stay rendered while hidden so the panel and its backdrop can fade out as one */
 .picker[hidden],.screen[hidden],#toast[hidden]{display:flex!important;opacity:0;visibility:hidden;pointer-events:none}
