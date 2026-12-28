@@ -145,7 +145,8 @@ await go("file panel: tiles and actions",async()=>{
   check("preview opens from file panel",await visible("#screen"));
   check("preview position shows",await ev(()=>/\d+ of \d+/.test(document.querySelector(".media-list h4")?.textContent||"")));
   await shot("P07_preview");
-  await clickSel(".nav-next");await wait(500);
+  const pb = await ev(()=>{const r=document.querySelector(".stage img").getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};});
+  await p.mouse.move(pb.x+pb.w*0.8,pb.y+pb.h/2);await p.mouse.down();await p.mouse.move(pb.x+pb.w*0.2,pb.y+pb.h/2,{steps:6});await p.mouse.up();await wait(500);
   check("preview next moves on",await ev(()=>/2 of /.test(document.querySelector(".media-list h4")?.textContent||"")));
   await clickSel('.player-options button[aria-label="File info"]');await wait(500);
   check("preview File info opens the file panel",await visible("#sheet"));

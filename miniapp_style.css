@@ -67,15 +67,14 @@ textarea{width:100%}
 .listrow .label{flex:1;min-width:0;overflow-wrap:anywhere}
 .stage{overflow:hidden;max-height:60vh}
 .preview{max-width:100%;max-height:60vh;display:block;margin:auto}
-.stage img.zoom{transform:scale(2.5);cursor:grab}
+.stage img.zoom{cursor:grab}
 .panel-thumb{max-width:10rem;margin:0 auto .5rem}
 audio,progress{width:100%}
 .skeleton{height:4rem;margin:.625rem 0;border-radius:1rem;background:var(--card);animation:pulse 1s infinite alternate}
 @keyframes pulse{to{opacity:.4}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
-.stage img{touch-action:pan-y}
-.stage img.zoom{touch-action:none}
+.stage img{touch-action:none;transform-origin:50% 50%;cursor:zoom-in;user-select:none;-webkit-user-select:none}
 #queue-chip{position:fixed;left:var(--edge);bottom:calc(8.75rem + env(safe-area-inset-bottom));z-index:3}
 .upload-row,.picker-box .field .label{min-width:0;overflow-wrap:anywhere}
 .upload-row .label{flex:1}
@@ -288,7 +287,6 @@ input[type=radio]{flex:none;width:1.25rem;height:1.25rem;min-height:0;margin:0;p
 @keyframes yt-spin{to{transform:rotate(360deg)}}
 .yt.idle .yt-ui{opacity:0}
 .yt.idle .yt-ui,.yt.idle .yt-ui *{pointer-events:none}
-.photo-ui{flex-direction:row;align-items:center;justify-content:space-between;padding:0 .5rem}
 .yt-bottom{margin-top:auto;padding:1.25rem .5rem .25rem;background:linear-gradient(rgb(0 0 0/0),rgb(0 0 0/.65))}
 .yt-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:1rem}
 .yt-row{display:flex;align-items:center;gap:.125rem}
@@ -389,7 +387,7 @@ body{hanging-punctuation:first last}
 /* motion: one curve, opacity and transform only; a panel and its backdrop fade as one */
 button{transition:transform .2s var(--ease),background-color .2s var(--ease),color .2s var(--ease),opacity .2s var(--ease)}
 #tabs .ico,.switch,.switch::after{transition:transform .2s var(--ease),background-color .2s var(--ease)}
-.stage img{transition:transform .25s var(--ease)}
+.stage img{transition:transform .2s ease-out}
 .stage img.dragging{transition:none}
 .picker,.screen,#toast{transition:opacity .22s var(--ease),visibility .22s}
 /* stay rendered while hidden so the panel and its backdrop can fade out as one */

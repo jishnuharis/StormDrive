@@ -197,57 +197,147 @@
       const img = h("img", { className: "preview", src: url, alt: name, draggable: "false",
         tabindex: "0", role: "button", "aria-label": `Zoom ${name}`, "aria-pressed": "false" });
       const prevItem = neighbour(id, -1), nextItem = neighbour(id, 1);
-      let start = null;
-      let swiped = false;
-      let pan = [0, 0];
+      // Gestures: pinch or wheel to zoom, double tap to zoom in or out, drag to pan a zoomed picture,
+      // and swipe left or right to move to the next or previous file when the picture is not zoomed.
+      const MAX_ZOOM = 5;
+      const view = { s: 1, x: 0, y: 0 };  // scale, and the offset from the centre of the frame in pixels
+      const pointers = new Map();
+      let gesture = null;     // { x, y, t, vx, vy, moved } for one finger
+      let pinch = null;       // { d, s } when two fingers are down
+      let lastTap = { x: 0, y: 0, t: 0 };
+      const box = () => frame.getBoundingClientRect();
+      const clampPan = () => {
+        const b = box();
+        const mx = Math.max(0, ((view.s - 1) * b.width) / 2), my = Math.max(0, ((view.s - 1) * b.height) / 2);
+        view.x = Math.max(-mx, Math.min(mx, view.x));
+        view.y = Math.max(-my, Math.min(my, view.y));
+      };
+      const paintView = (animate = false) => {
+        img.style.transition = animate ? "transform .2s ease-out" : "none";
+        img.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+        img.classList.toggle("zoom", view.s > 1.01);
+        img.setAttribute("aria-pressed", String(view.s > 1.01));
+      };
+      // Zooms to a scale, keeping the point (fx, fy), measured from the frame centre, where it was.
+      const zoomTo = (scale, fx, fy, animate = false) => {
+        const s2 = Math.max(1, Math.min(MAX_ZOOM, scale));
+        if (s2 <= 1.01) { view.s = 1; view.x = 0; view.y = 0; }
+        else {
+          view.x = fx - (s2 * (fx - view.x)) / view.s;
+          view.y = fy - (s2 * (fy - view.y)) / view.s;
+          view.s = s2;
+          clampPan();
+        }
+        paintView(animate);
+      };
+      const focal = (clientX, clientY) => {
+        const b = box();
+        return [clientX - b.left - b.width / 2, clientY - b.top - b.height / 2];
+      };
+      const pointDistance = () => {
+        const [a, b] = [...pointers.values()];
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      };
+      const pointMid = () => {
+        const [a, b] = [...pointers.values()];
+        return [(a.x + b.x) / 2, (a.y + b.y) / 2];
+      };
       img.addEventListener("pointerdown", (e) => {
-        start = [e.clientX, e.clientY]; swiped = false;
-        if (img.classList.contains("zoom")) img.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        img.setPointerCapture(e.pointerId);
+        img.style.transition = "none";
+        if (pointers.size === 1) {
+          gesture = { x: e.clientX, y: e.clientY, t: Date.now(), vx: view.x, vy: view.y, moved: false };
+        } else if (pointers.size === 2) {
+          const [mx, my] = pointMid();
+          pinch = { d: pointDistance(), s: view.s, mx, my };
+          gesture = null;
+        }
       });
       img.addEventListener("pointermove", (e) => {
-        if (!start || !e.buttons || !img.classList.contains("zoom")) return;
-        const dx = e.clientX - start[0], dy = e.clientY - start[1];
-        if (Math.abs(dx) + Math.abs(dy) > 4) swiped = true;  // a drag is not a tap
-        const limit = (d, size) => Math.max(-size * 0.75, Math.min(size * 0.75, d));
-        img.classList.add("dragging");
-        img.style.transform = `translate(${limit(pan[0] + dx, img.offsetWidth)}px, ${limit(pan[1] + dy, img.offsetHeight)}px) scale(2.5)`;
-      });
-      img.addEventListener("pointerup", (e) => {
-        img.classList.remove("dragging");
-        if (start && img.classList.contains("zoom") && swiped) {
-          const at = new DOMMatrix(getComputedStyle(img).transform);
-          pan = [at.m41, at.m42];
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinch && pointers.size === 2) {
+          const [mx, my] = pointMid();
+          const [fx, fy] = focal(mx, my);
+          zoomTo(pinch.s * (pointDistance() / pinch.d), fx, fy);
+          return;
         }
-        if (!start || img.classList.contains("zoom")) return;
-        const dx = e.clientX - start[0];
-        if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(e.clientY - start[1])) return;
-        swiped = true;
-        const to = dx < 0 ? nextItem : prevItem;
-        if (to) openMedia(to.id);
+        if (gesture && pointers.size === 1) {
+          const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+          if (Math.abs(dx) + Math.abs(dy) > 6) gesture.moved = true;
+          if (view.s > 1.01) {
+            view.x = gesture.vx + dx;
+            view.y = gesture.vy + dy;
+            clampPan();
+            paintView();
+          }
+        }
       });
-      img.addEventListener("click", () => {
-        if (swiped) return;
-        pan = [0, 0];
-        img.style.transform = "";
-        img.setAttribute("aria-pressed", String(img.classList.toggle("zoom")));
-      });
-      // Enter or Space zooms. While zoomed, the arrow keys move around the photo.
+      const endPointer = (e) => {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.delete(e.pointerId);
+        if (pinch) {
+          if (pointers.size < 2) pinch = null;
+          // A pinch that ends below the normal size settles back to it.
+          if (view.s < 1.05) zoomTo(1, 0, 0, true);
+          // The finger still down carries on as a drag from where it is now.
+          if (pointers.size === 1) {
+            const [p] = [...pointers.values()];
+            gesture = { x: p.x, y: p.y, t: Date.now(), vx: view.x, vy: view.y, moved: true };
+          }
+          return;
+        }
+        if (!gesture || pointers.size > 0) return;
+        const g = gesture;
+        gesture = null;
+        const dx = e.clientX - g.x, dy = e.clientY - g.y;
+        if (!g.moved && Date.now() - g.t < 350) {
+          // A tap. A second tap close to the first zooms in, or back out.
+          const near = Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+          if (Date.now() - lastTap.t < 320 && near) {
+            lastTap = { x: 0, y: 0, t: 0 };
+            if (view.s > 1.01) zoomTo(1, 0, 0, true);
+            else { const [fx, fy] = focal(e.clientX, e.clientY); zoomTo(2.5, fx, fy, true); }
+          } else {
+            lastTap = { x: e.clientX, y: e.clientY, t: Date.now() };
+          }
+          return;
+        }
+        if (view.s <= 1.01 && Math.abs(dx) >= 60 && Math.abs(dx) > 2 * Math.abs(dy)) {
+          const to = dx < 0 ? nextItem : prevItem;
+          if (to) openMedia(to.id);
+          return;
+        }
+        if (view.s > 1.01) { clampPan(); paintView(true); }
+      };
+      img.addEventListener("pointerup", endPointer);
+      img.addEventListener("pointercancel", endPointer);
+      const frame = h("div", { className: "yt photo-frame stage" }, img);
+      // Mouse wheel (and a trackpad pinch) zooms around the pointer.
+      frame.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const [fx, fy] = focal(e.clientX, e.clientY);
+        zoomTo(view.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), fx, fy, false);
+      }, { passive: false });
+      // Keys: Enter or Space toggles the zoom, + and - zoom, and the arrow keys pan a zoomed picture.
       const moves = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
       img.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          swiped = false;
-          img.click();
-        } else if (img.classList.contains("zoom") && moves[e.key]) {
+          if (view.s > 1.01) zoomTo(1, 0, 0, true); else zoomTo(2.5, 0, 0, true);
+        } else if (e.key === "+" || e.key === "=" || e.key === "-") {
+          e.preventDefault();
+          zoomTo(view.s * (e.key === "-" ? 1 / 1.25 : 1.25), 0, 0, true);
+        } else if (view.s > 1.01 && moves[e.key]) {
           e.preventDefault();
           e.stopPropagation(); // not the previous or next file
-          const limit = (d, size) => Math.max(-size * 0.75, Math.min(size * 0.75, d));
-          pan = [limit(pan[0] + moves[e.key][0] * 40, img.offsetWidth), limit(pan[1] + moves[e.key][1] * 40, img.offsetHeight)];
-          img.style.transform = `translate(${pan[0]}px, ${pan[1]}px) scale(2.5)`;
+          view.x += moves[e.key][0] * 40;
+          view.y += moves[e.key][1] * 40;
+          clampPan();
+          paintView(true);
         }
       });
-      const frame = h("div", { className: "yt photo-frame stage" }, img,
-        h("div", { className: "yt-ui photo-ui" }, navButton(-1, prevItem), navButton(1, nextItem)));
       openScreen(name, [frame,
         optionRow(option("download", "Download", () => download(id), "primary"),
           option("share", "Share", () => openShareSheet({ id })),

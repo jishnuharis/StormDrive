@@ -15,8 +15,8 @@ try{const p=await b.newPage();const errs=[];p.on("pageerror",e=>errs.push(e.mess
 await p.goto(`http://localhost:${srv.address().port}/`);await p.click("[data-tab=files]");await wait(400);
 const press=async t=>{await p.evaluate(t=>[...document.querySelectorAll("#sheet button")].find(b=>b.textContent===t).click(),t);await wait(300)};
 const has=t=>p.$$eval("#screen button",(a,t)=>a.some(b=>(b.textContent===t||b.getAttribute("aria-label")?.startsWith(t+":"))&&!b.disabled),t);
-await p.click('#files .file[data-id="1"]');await wait(300);await press("Preview");assert(await has("Next"));
-await p.keyboard.press("ArrowRight");await wait(300);assert(await has("Previous")&&await has("Next"),"arrow key");
+await p.click('#files .file[data-id="1"]');await wait(300);await press("Preview");assert(!(await has("Next"))&&!(await has("Previous")),"no photo buttons");
+await p.keyboard.press("ArrowRight");await wait(300);assert(await p.$eval(".media-list h4",e=>/2 of 3/.test(e.textContent)),"arrow key");
 const box=await(await p.$("#screen .stage img")).boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
 await p.mouse.move(x-50,y);await p.mouse.down();await p.mouse.move(x+50,y,{steps:4});await p.mouse.up();await wait(300);assert(await p.$eval(".media-list h4",e=>/1 of 3/.test(e.textContent)),"swipe");
 await p.click("#screen-back");await p.$eval('#files .file[data-id="3"]',e=>e.scrollIntoView({block:"center"}));await p.click('#files .file[data-id="3"]');await wait(300);await press("Play");
