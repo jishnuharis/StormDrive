@@ -281,11 +281,16 @@ input[type=radio]{flex:none;width:1.25rem;height:1.25rem;min-height:0;margin:0;p
 .yt-ui{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;transition:opacity .25s var(--ease)}
 .yt-ui :is(button,input){pointer-events:auto}
 .yt.idle{cursor:none}
+.yt.fill{position:fixed;inset:0;z-index:30;width:100%;height:100%;max-height:none;aspect-ratio:auto;border-radius:0;margin:0}
+.yt.loading .yt-ui,.yt.loading .yt-tap{pointer-events:none}
+.yt.loading .yt-ui{opacity:0}
+.yt.loading::after{content:"";position:absolute;left:50%;top:50%;width:2.25rem;height:2.25rem;margin:-1.125rem 0 0 -1.125rem;border:3px solid rgb(255 255 255/.3);border-top-color:#fff;border-radius:50%;animation:yt-spin .8s linear infinite}
+@keyframes yt-spin{to{transform:rotate(360deg)}}
 .yt.idle .yt-ui{opacity:0}
 .yt.idle .yt-ui,.yt.idle .yt-ui *{pointer-events:none}
 .photo-ui{flex-direction:row;align-items:center;justify-content:space-between;padding:0 .5rem}
-.yt-center{margin:auto;display:flex;align-items:center;gap:1rem}
-.yt-bottom{padding:1.25rem .5rem .25rem;background:linear-gradient(rgb(0 0 0/0),rgb(0 0 0/.65))}
+.yt-bottom{margin-top:auto;padding:1.25rem .5rem .25rem;background:linear-gradient(rgb(0 0 0/0),rgb(0 0 0/.65))}
+.yt-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:1rem}
 .yt-row{display:flex;align-items:center;gap:.125rem}
 .yt-spacer{flex:1}
 .yt-time{color:#fff;font-size:.75rem;font-weight:600;font-variant-numeric:tabular-nums;padding:0 .5rem;text-shadow:0 1px 2px rgb(0 0 0/.6)}
@@ -308,8 +313,7 @@ input[type=radio]{flex:none;width:1.25rem;height:1.25rem;min-height:0;margin:0;p
 .yt-flash.left{left:0;background:radial-gradient(circle at 0% 50%,rgb(255 255 255/.22),transparent 70%)}
 .yt-flash.right{right:0;background:radial-gradient(circle at 100% 50%,rgb(255 255 255/.22),transparent 70%)}
 .yt-flash.show{opacity:1}
-.yt-ring{position:relative;display:grid;place-items:center;width:3.75rem;height:3.75rem;border-radius:50%;background:rgb(0 0 0/.45)}
-.yt-ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:.8125rem;padding-top:.125rem}
+.yt-glyph{width:3.25rem;height:3.25rem;filter:drop-shadow(0 1px 3px rgb(0 0 0/.7))}
 .yt-flash small{font-size:.8125rem;font-weight:700;text-shadow:0 1px 2px rgb(0 0 0/.6)}
 .player-options{display:flex;gap:.5rem;overflow-x:auto;scrollbar-width:none;padding:.125rem 0}
 .player-options::-webkit-scrollbar{display:none}

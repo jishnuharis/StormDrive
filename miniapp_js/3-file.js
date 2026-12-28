@@ -89,6 +89,9 @@
   let viewStep = null;
   let mediaList = [];  // previewable files in the folder the viewer was opened from, in order
   const MEDIA_LABEL = { photo: "Photo", video: "Video", audio: "Audio", pdf: "PDF" };
+  const PLAY_TTL = 8 * 60 * 1000;  // a play link lasts 10 minutes on the server; reuse it for 8
+  const playUrls = new Map();      // id -> { promise, at } of a checked play link
+  const previews = new Map();      // id -> promise of a preview's object URL
 
   // The viewer kind of a file, or "" when the viewer cannot open it.
   function mediaKind(f) {
@@ -113,11 +116,29 @@
     return at < 0 ? null : mediaList[at + step] || null;
   }
 
+  // Stops the viewer's picture at once, so the old file does not keep playing while the next one loads.
+  function markLoading() {
+    document.querySelectorAll("#screen video").forEach(killMedia);
+    document.querySelectorAll("#screen .yt").forEach((f) => f.classList.add("loading"));
+  }
+  function clearLoading() {
+    document.querySelectorAll("#screen .yt.loading").forEach((f) => f.classList.remove("loading"));
+  }
+
   function openMedia(id) {
     const item = mediaList.find((m) => m.id === id);
     if (item?.kind === "video" || item?.kind === "audio") return playVideo(id, item.kind);
     if (item?.kind === "pdf") return showPdf(id, item.name);
     return showPreview(id);
+  }
+
+  // Warms the files on either side, so Previous and Next open at once.
+  function prefetchAround(id) {
+    [neighbour(id, -1), neighbour(id, 1)].forEach((item) => {
+      if (!item) return;
+      if (item.kind === "video" || item.kind === "audio") playableUrl(item.id).catch(() => {});
+      else if (item.kind === "photo") previewBlob(item.id).catch(() => {});
+    });
   }
 
   // An option chip. Icon-only chips keep their name in aria-label and title.
@@ -150,17 +171,30 @@
       h("div", { className: "media-rows" }, ...rows));
   }
 
+  // The preview picture, fetched once and kept for the last few files, so going back is instant.
+  function previewBlob(id) {
+    if (previews.has(id)) return previews.get(id);
+    const promise = api(`/api/preview/${id}`).then((res) => res.blob()).then((blob) => URL.createObjectURL(blob));
+    previews.set(id, promise);
+    promise.catch(() => { if (previews.get(id) === promise) previews.delete(id); });
+    if (previews.size > 12) {
+      const [oldId, oldPromise] = previews.entries().next().value;
+      previews.delete(oldId);
+      oldPromise.then((url) => URL.revokeObjectURL(url), () => {});
+    }
+    return promise;
+  }
+
   async function showPreview(id) {
     const seq = ++viewSeq;
+    exitAllFill();
+    markLoading();
     try {
-      const res = await api(`/api/preview/${id}`);
-      const blob = await res.blob();
+      const url = await previewBlob(id);
       if (seq !== viewSeq) return; // closed, or a newer file was asked for
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(blob);
       const name = mediaList.find((m) => m.id === id)?.name
         || document.querySelector(`.file[data-id="${id}"] .meta`)?.textContent || "Photo";
-      const img = h("img", { className: "preview", src: previewUrl, alt: name, draggable: "false",
+      const img = h("img", { className: "preview", src: url, alt: name, draggable: "false",
         tabindex: "0", role: "button", "aria-label": `Zoom ${name}`, "aria-pressed": "false" });
       const prevItem = neighbour(id, -1), nextItem = neighbour(id, 1);
       let start = null;
@@ -217,22 +251,35 @@
       openScreen(name, [frame,
         optionRow(option("download", "Download", () => download(id), "primary"),
           option("share", "Share", () => openShareSheet({ id })),
-          option("info", "File info", () => openFilePanel(id))),
+          option("info", "File info", () => openFilePanel(id), "", true)),
         folderList(id)].filter(Boolean), { viewer: true });
       viewStep = (dir) => { const to = neighbour(id, dir); if (to) openMedia(to.id); }; // after openScreen, which clears it
-    } catch (e) { if (seq === viewSeq) showError(e); }
+      prefetchAround(id);
+    } catch (e) { clearLoading(); if (seq === viewSeq) showError(e); }
   }
 
-  async function playableUrl(id) {
-    const { url } = await postJson("/api/stream-token", { id });
-    // Check the link first, so a too-large file shows its message instead of a blank player.
-    const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
-    if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "This file cannot be played here.");
-    return url;
+  // Asks the server for a play link and checks it, once. Kept for a while, so a file that is opened again starts at once.
+  function playableUrl(id) {
+    const hit = playUrls.get(id);
+    if (hit && Date.now() - hit.at < PLAY_TTL) return hit.promise;
+    const promise = (async () => {
+      const { url } = await postJson("/api/stream-token", { id });
+      // Check the link first, so a too-large file shows its message instead of a blank player.
+      const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
+      if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "This file cannot be played here.");
+      check.body?.cancel?.();
+      return url;
+    })();
+    playUrls.set(id, { promise, at: Date.now() });
+    promise.catch(() => { if (playUrls.get(id)?.promise === promise) playUrls.delete(id); });
+    return promise;
   }
 
   async function playVideo(id, tag = "video") {
     const seq = ++viewSeq;
+    if (tag !== "video") exitAllFill();
+    const keepFill = tag === "video" && !!document.querySelector("#screen .yt.fill");
+    markLoading();
     try {
       const url = await playableUrl(id);
       if (seq !== viewSeq) return;
@@ -278,12 +325,14 @@
 
       if (tag === "video") {
         const deck = videoDeck(media, neighbour(id, -1), neighbour(id, 1));
+        if (keepFill) deck.classList.add("fill");  // Previous and Next keep full screen on
         openScreen(name || "Video", [deck,
           optionRow(speed, loop,
             option("download", "Download", () => download(id), "primary"),
             option("info", "File info", () => openFilePanel(id), "", true)),
           note,
           folderList(id)].filter(Boolean), { viewer: true });
+        prefetchAround(id);
         return;
       }
 
@@ -308,12 +357,12 @@
         h("button", { className: "primary", text: "Download", on: { click: () => download(id) } }),
         h("button", { text: "File info", on: { click: () => openFilePanel(id) } }));
       openSheet("Player", [media, note, ...(playlist ? [playlist] : []), controls]);
-    } catch (e) { if (seq === viewSeq) showError(e); }
+    } catch (e) { clearLoading(); if (seq === viewSeq) showError(e); }
   }
 
-  // A YouTube-style player. The picture fills the frame and the controls float over it, fading while it plays.
-  // A tap shows or hides them. A double tap on the left or right side skips 10 seconds. A click plays or pauses.
-  // Full screen takes the whole frame, so the controls stay on screen.
+  // The video player. The picture fills the frame and the controls float over it.
+  // Controls stay for five seconds after the last tap, or until a tap on the empty picture hides them.
+  // A double tap on the left or right side skips 10 seconds. The centre row plays, pauses, and moves between files.
   function videoDeck(media, prevItem, nextItem) {
     const clock = (t) => {
       t = Math.floor(Number(t) || 0);
@@ -326,24 +375,25 @@
     const playBtn = h("button", { className: "yt-btn yt-play" });
     const muteBtn = h("button", { className: "yt-btn yt-sm" });
     const fullBtn = h("button", { className: "yt-btn yt-sm" });
-    const flashEl = (side) => h("div", { className: `yt-flash ${side}` },
-      h("div", { className: "yt-ring" }, icon(side === "left" ? "rewind" : "forward10", 30), h("b", { text: "10" })),
-      h("small", { text: "10 seconds" }));
     const flashes = { left: flashEl("left"), right: flashEl("right") };
     const flashTimers = {};
     let hideTimer = null;
     let touch = false;
     let lastTap = { side: "", at: 0 };
     let tapTimer = null;
-    const isFull = () => document.fullscreenElement === frame || document.webkitFullscreenElement === frame;
+    const isFill = () => frame.classList.contains("fill");
+    const onDevice = () => document.fullscreenElement === frame || document.webkitFullscreenElement === frame;
+    const shown = () => !frame.classList.contains("idle");
 
-    // Shows the controls, and hides them again after a pause while the video is playing.
-    const wake = () => {
-      frame.classList.remove("idle");
+    // The controls go after five seconds, unless the seek bar is being dragged.
+    const hideSoon = () => {
       clearTimeout(hideTimer);
-      if (!media.paused) hideTimer = setTimeout(() => { if (!media.paused && !seek.matches(":active")) frame.classList.add("idle"); }, 2500);
+      hideTimer = setTimeout(() => { if (!seek.matches(":active")) frame.classList.add("idle"); }, 5000);
     };
-    const toggle = () => { if (media.paused) media.play().catch(() => {}); else media.pause(); wake(); };
+    const showUi = () => { frame.classList.remove("idle"); hideSoon(); };
+    const hideUi = () => { clearTimeout(hideTimer); frame.classList.add("idle"); };
+    const toggleUi = () => (shown() ? hideUi() : showUi());
+    const toggle = () => { if (media.paused) media.play().catch(() => {}); else media.pause(); showUi(); };
     const skip = (d) => { media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + d)); };
     const flash = (side) => {
       const node = flashes[side];
@@ -356,14 +406,25 @@
       clearTimeout(flashTimers[side]);
       flashTimers[side] = setTimeout(() => { node.dataset.n = "0"; node.classList.remove("show"); }, 700);
     };
-    function toggleFull() {
-      if (isFull()) { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); return; }
-      // An iPhone can only go full screen with its own player, so that is the fallback.
-      const fallback = () => media.webkitEnterFullscreen?.();
+
+    // Full screen: the frame fills the page (works everywhere), and the device and Telegram go full screen too where they allow it.
+    function enterFill() {
+      frame.classList.add("fill");
       const enter = frame.requestFullscreen || frame.webkitRequestFullscreen;
-      if (!enter) return fallback();
-      try { const pending = enter.call(frame); if (pending?.catch) pending.catch(fallback); } catch (e) { fallback(); }
+      try { enter?.call(frame)?.catch?.(() => {}); } catch (e) { /* the page fill still applies */ }
+      try { tg?.requestFullscreen?.(); } catch (e) { /* not in Telegram, or an older version */ }
+      paint();
+      showUi();
     }
+    function exitFill() {
+      frame.classList.remove("fill");
+      if (onDevice()) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      try { tg?.exitFullscreen?.(); } catch (e) { /* as above */ }
+      paint();
+    }
+    const toggleFull = () => (isFill() ? exitFill() : enterFill());
+    // Leaving full screen on the device (Escape, or the system gesture) leaves the page fill too.
+    const onFsChange = () => { if (!onDevice() && isFill()) exitFill(); else paint(); };
 
     const tapzone = h("div", { className: "yt-tap", "aria-hidden": "true" });
     tapzone.addEventListener("click", (e) => {
@@ -376,21 +437,16 @@
         lastTap = { side: "", at: 0 };
         skip(side === "left" ? -10 : 10);
         flash(side);
-        wake();
+        hideUi();  // the controls step aside, so the indicator stands alone
         return;
       }
-      lastTap = { side, at: now };
       clearTimeout(tapTimer);
-      // Wait a moment in case a second tap follows, so a double tap does not also play or pause.
-      tapTimer = setTimeout(() => {
-        lastTap = { side: "", at: 0 };
-        if (!touch) return toggle();
-        if (frame.classList.contains("idle")) wake();
-        else if (!media.paused) frame.classList.add("idle");
-      }, 260);
+      lastTap = { side, at: now };
+      if (!side) { lastTap = { side: "", at: 0 }; return toggleUi(); }
+      // A side tap waits a moment in case a second tap follows.
+      tapTimer = setTimeout(() => { lastTap = { side: "", at: 0 }; toggleUi(); }, 260);
     });
-    frame.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; wake(); });
-    frame.addEventListener("pointermove", () => { if (!touch) wake(); });
+    frame.addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; });
     frame.addEventListener("keydown", (e) => {
       const keys = { " ": toggle, k: toggle, ArrowLeft: () => skip(-5), ArrowRight: () => skip(5),
         m: () => { media.muted = !media.muted; paint(); }, f: toggleFull };
@@ -403,23 +459,23 @@
     });
 
     playBtn.addEventListener("click", toggle);
-    muteBtn.addEventListener("click", () => { media.muted = !media.muted; paint(); });
+    muteBtn.addEventListener("click", () => { media.muted = !media.muted; paint(); showUi(); });
     fullBtn.addEventListener("click", toggleFull);
     seek.addEventListener("input", () => {
       if (media.duration) media.currentTime = (Number(seek.value) / 1000) * media.duration;
-      wake();
+      showUi();
     });
+    seek.addEventListener("pointerup", hideSoon);
 
     const paint = () => {
       const total = media.duration || 0;
       frame.classList.toggle("paused", media.paused);
-      if (media.paused) { frame.classList.remove("idle"); clearTimeout(hideTimer); }
       playBtn.replaceChildren(icon(media.paused ? "play" : "pause", 26));
       playBtn.setAttribute("aria-label", media.paused ? "Play" : "Pause");
       muteBtn.replaceChildren(icon(media.muted ? "mute" : "sound", 20));
       muteBtn.setAttribute("aria-label", media.muted ? "Unmute" : "Mute");
-      fullBtn.replaceChildren(icon(isFull() ? "exit-fullscreen" : "expand", 20));
-      fullBtn.setAttribute("aria-label", isFull() ? "Exit full screen" : "Full screen");
+      fullBtn.replaceChildren(icon(isFill() ? "exit-fullscreen" : "expand", 20));
+      fullBtn.setAttribute("aria-label", isFill() ? "Exit full screen" : "Full screen");
       time.textContent = `${clock(media.currentTime)} / ${clock(total)}`;
       const pct = total ? (100 * media.currentTime) / total : 0;
       seek.style.setProperty("--p", `${pct}%`);
@@ -430,15 +486,37 @@
       h("div", { className: "yt-center" }, navButton(-1, prevItem), playBtn, navButton(1, nextItem)),
       h("div", { className: "yt-bottom" }, seek,
         h("div", { className: "yt-row" }, time, h("span", { className: "yt-spacer" }), muteBtn, fullBtn)));
+    ui.addEventListener("pointerdown", () => { if (shown()) hideSoon(); });  // using a control keeps the bar up
     frame.append(media, flashes.left, flashes.right, tapzone, ui);
     ["play", "pause", "timeupdate", "loadedmetadata", "durationchange", "ended", "volumechange"]
       .forEach((ev) => media.addEventListener(ev, paint));
-    media.addEventListener("play", wake);
-    frame.addEventListener("fullscreenchange", paint);
-    frame.addEventListener("webkitfullscreenchange", paint);
+    frame.addEventListener("fullscreenchange", onFsChange);
+    frame.addEventListener("webkitfullscreenchange", onFsChange);
     paint();
+    showUi();
     return frame;
   }
+
+  // The indicator for a double tap: the arrow with "10" in it, and the running total under it.
+  function flashEl(side) {
+    const glyph = svg("svg", { viewBox: "0 0 24 24", class: "yt-glyph", "aria-hidden": "true" });
+    glyph.append(svg("path", { d: side === "left" ? REPLAY_10 : FORWARD_10, fill: "currentColor" }));
+    const label = svg("text", { x: "12", y: "15.2", "text-anchor": "middle", "font-size": "6", "font-weight": "700", fill: "currentColor" });
+    label.textContent = "10";
+    glyph.append(label);
+    return h("div", { className: `yt-flash ${side}` }, glyph, h("small", { text: "10 seconds" }));
+  }
+
+  // Leaves full screen for the viewer's frames and for Telegram, when they are no longer shown.
+  function exitAllFill() {
+    if (!document.querySelector(".yt.fill")) return;
+    document.querySelectorAll(".yt.fill").forEach((f) => f.classList.remove("fill"));
+    try { tg?.exitFullscreen?.(); } catch (e) { /* not in Telegram */ }
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  }
+
+  const REPLAY_10 = "M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z";
+  const FORWARD_10 = "M18 13c0 3.31-2.69 6-6 6s-6-2.69-6-6 2.69-6 6-6v4l5-5-5-5v4c-4.42 0-8 3.58-8 8s3.58 8 8 8 8-3.58 8-8h-2z";
 
   const asks = () => pref("confirm") !== "off";
 

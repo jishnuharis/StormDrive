@@ -242,13 +242,18 @@
   }
 
   // ---- sheets (the panel that slides up over the drive) ----
-  function stopMedia() {
-    viewSeq++;
-    viewStep = null;
-    document.querySelectorAll("#sheet video, #sheet audio, #screen video").forEach((v) => {
+  // Ends the media in the given elements. Audio that is still playing moves to the bar above the tabs.
+  function releaseMedia(selector) {
+    document.querySelectorAll(selector).forEach((v) => {
       if (v.tagName === "AUDIO" && !v.paused && !v.ended) return showMini(v);
       killMedia(v);
     });
+  }
+  // Used when a screen is replaced or closed: whatever is playing stops for good.
+  function stopMedia() {
+    viewSeq++;
+    viewStep = null;
+    releaseMedia("#sheet video, #sheet audio, #screen video");
   }
   function killMedia(v) { v.pause(); v.removeAttribute("src"); v.load(); }
   function closeMini() {
@@ -267,7 +272,9 @@
 
   let opener = null;
   function openSheet(title, children) {
-    stopMedia();
+    // A sheet (File info, for one) opens over a viewer without ending its video: the video is only paused.
+    releaseMedia("#sheet video, #sheet audio");
+    document.querySelectorAll("#screen video").forEach((v) => v.pause());
     const box = $("sheet-box");
     box.innerHTML = "";
     box.appendChild(h("h3", { text: title }));
@@ -284,7 +291,7 @@
   }
 
   function closeSheet() {
-    stopMedia();
+    releaseMedia("#sheet video, #sheet audio");
     $("sheet").hidden = true;
     opener?.focus?.({ preventScroll: true });
   }
@@ -317,6 +324,7 @@
     if (!screenUp) return closeScreen();
     const up = screenUp;
     screenUp = null;
+    exitAllFill();
     stopMedia();
     up();
   }
@@ -324,6 +332,7 @@
   function closeScreen() {
     screenUp = screenList = null;
     onList = false;
+    exitAllFill();
     stopMedia();
     $("screen").hidden = true;
     $("screen-body").replaceChildren();

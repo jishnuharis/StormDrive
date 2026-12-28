@@ -147,7 +147,7 @@ await go("file panel: tiles and actions",async()=>{
   await shot("P07_preview");
   await clickSel(".nav-next");await wait(500);
   check("preview next moves on",await ev(()=>/2 of /.test(document.querySelector(".media-list h4")?.textContent||"")));
-  await clickText(".player-options button","File info");await wait(500);
+  await clickSel('.player-options button[aria-label="File info"]');await wait(500);
   check("preview File info opens the file panel",await visible("#sheet"));
   await closeAll();
   await ev(()=>document.querySelector('.file[data-id="1"]').click());await wait(500);
