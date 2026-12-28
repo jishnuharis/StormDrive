@@ -5,6 +5,7 @@ Pure functions where possible, so they can be tested without Telegram.
 
 from __future__ import annotations
 
+import mimetypes
 import asyncio
 import tempfile
 import logging
@@ -77,6 +78,57 @@ TYPE_EMOJI = {
     "sticker":  "🎴",
     "other":    "❓",
 }
+
+
+# A real extension has at least one letter, so "report v1.2" has none.
+_SUFFIX = re.compile(r"\.(?=[A-Za-z0-9]{0,9}[A-Za-z])[A-Za-z0-9]{1,10}$")
+_MIME_EXTENSIONS = {
+    "application/pdf": ".pdf", "application/zip": ".zip", "application/gzip": ".gz",
+    "application/vnd.android.package-archive": ".apk",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/x-matroska": ".mkv",
+    "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/ogg": ".ogg", "text/plain": ".txt",
+}
+
+
+def name_extension(filename: str | None) -> str:
+    """The extension in a name, with its dot, or ""."""
+    found = _SUFFIX.search(filename or "")
+    return found.group(0).lower() if found else ""
+
+
+def mime_extension(mime: str | None) -> str:
+    mime = (mime or "").lower().split(";")[0].strip()
+    if not mime or mime == "application/octet-stream":
+        return ""
+    return _MIME_EXTENSIONS.get(mime) or mimetypes.guess_extension(mime) or ""
+
+
+def guess_extension(filename: str, kind: str | None, obj) -> str:
+    """From the original name, then what Telegram says about the file. "" when unknown."""
+    original = getattr(obj, "file_name", None)
+    found = name_extension(original if isinstance(original, str) else None) or name_extension(filename)
+    if found:
+        return found
+    if kind == "sticker":
+        if getattr(obj, "is_animated", False) is True:
+            return ".tgs"
+        return ".webm" if getattr(obj, "is_video", False) is True else ".webp"
+    if kind == "photo":
+        return ".jpg"
+    if kind == "voice":
+        return ".ogg"
+    mime = getattr(obj, "mime_type", None)
+    return mime_extension(mime) if isinstance(mime, str) else ""
+
+
+def download_name(rec: dict) -> str:
+    """The name to save a file under: the saved extension is added only if the name has none."""
+    name = rec["filename"]
+    return name if name_extension(name) else name + (rec.get("extension") or "")
 
 
 def classify_by_extension(filename: str) -> str:
@@ -636,6 +688,7 @@ __all__ = [
     "MAGIC_AVAILABLE", "MAGIC_WARNING",
     "classify_by_extension", "effective_type", "file_type_emoji",
     "mime_to_type", "detect_mime",
+    "name_extension", "mime_extension", "guess_extension", "download_name",
     "format_bytes", "format_duration", "format_uptime", "format_ago",
     "render_thumbnail", "render_contact_sheet", "SHEET_CELL", "thumb_cache_path", "fetch_thumbnail_bytes", "preview_image",
     "probe_duration", "TIMED_TYPES",

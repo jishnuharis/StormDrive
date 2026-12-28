@@ -33,7 +33,10 @@ from config import (
 )
 from disk_report import render_disk_report
 import offsite
-from media import MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime
+from media import (
+    MAGIC_AVAILABLE, MAGIC_WARNING, format_ago, format_bytes, format_uptime, guess_extension, name_extension,
+)
+from uploads import _detect_extension
 from store import Store
 
 log = logging.getLogger(__name__)
@@ -519,14 +522,23 @@ async def backfill_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await update.message.reply_text("⏳ A backfill is already running.")
         return
     store: Store = context.bot_data["store"]
+    records = await db(store.all_files, include_trashed=True)
+    named = 0
+    for rec in records:  # a name that already has an extension needs nothing from Telegram
+        if rec.get("extension") is None and name_extension(rec["filename"]):
+            rec["extension"] = name_extension(rec["filename"])
+            await db(store.update_file, rec["message_id"], extension=rec["extension"])
+            named += 1
     todo = [
-        f for f in await db(store.all_files, include_trashed=True)
-        if f.get("thumb_file_id") is None or f.get("file_size") is None
+        f for f in records
+        if f.get("extension") is None
+        or f.get("thumb_file_id") is None or f.get("file_size") is None
         or needs_duration(f)
         or f.get("send_file_id") is None
     ]
     if not todo:
-        await update.message.reply_text("✅ Nothing to backfill. Every record already has its details.")
+        extra = f" Added {named} extension(s) from file names." if named else ""
+        await update.message.reply_text(f"✅ Nothing to backfill. Every record already has its details.{extra}")
         return
     progress = await update.message.reply_text(
         f"⏳ Backfilling {len(todo)} record(s). You can keep using the bot.")
@@ -548,7 +560,7 @@ async def _forward(bot, mid: int):
 
 
 async def _run_backfill(context, store: Store, todo: list[dict], progress) -> None:
-    done = failed = made = 0
+    done = failed = made = extensions = 0
     for number, rec in enumerate(todo, start=1):
         mid = rec["message_id"]
         if number % 10 == 0:
@@ -592,6 +604,15 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
                 changes["file_size"] = photo.file_size
                 changes["thumb_file_id"] = photo.file_id
                 changes["file_unique_id"] = photo.file_unique_id
+            if not rec.get("extension"):
+                item, found_as = (media, kind) if media is not None else (photo, "photo")
+                if item is not None:
+                    extension = guess_extension(rec["filename"], found_as, item)
+                    if not extension:
+                        extension = await _detect_extension(context.bot, item.file_id)
+                    if extension is not None:
+                        changes["extension"] = extension
+                        extensions += bool(extension)
             if changes:
                 await db(store.update_file, mid, **changes)
             merged = {**rec, **changes}
@@ -608,4 +629,4 @@ async def _run_backfill(context, store: Store, todo: list[dict], progress) -> No
             except Exception:
                 pass
     await progress.edit_text(f"Backfill finished: {done} updated, {failed} could not be read, "
-                             f"{made} preview(s) created.")
+                             f"{made} preview(s) created, {extensions} extension(s) added.")

@@ -105,7 +105,7 @@ The database and its backups live in `/data`.
 | `/backup` | Send a database snapshot to your DM |
 | `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
 | `/check` | List files missing from the archive group |
-| `/backfill` | Fill in thumbnails, durations and sizes that are missing, including the length of music and voice notes. Run it once after upgrading. |
+| `/backfill` | Fill in thumbnails, durations, sizes and file extensions that are missing, including the length of music and voice notes. Run it once after upgrading. |
 | `/joinme` | Single-use invite link to the archive group |
 | `/cancel` | Cancel the current prompt |
 | `/help` | Short help |

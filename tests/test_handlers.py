@@ -363,3 +363,23 @@ def test_browse_has_one_button_per_file_up_to_twelve(bot_env):
     files = [row for row in kb.inline_keyboard if row[0].callback_data.startswith("fi:")]
     assert len(files) == 12 and all(len(row) == 1 for row in files)
     assert len(caption) <= cards.CAPTION_LIMIT
+
+
+def test_backfill_adds_the_extension_of_a_saved_sticker(bot_env):
+    import archive
+
+    store = make_store(bot_env)
+    store.add_file({"message_id": 950, "filename": "sticker_950", "folder": "Root", "type": "sticker"})
+    bot = FakeBot()
+    sticker = SimpleNamespace(file_id="s", file_unique_id="su", file_size=5, thumbnail=None,
+                              is_animated=False, is_video=True)
+
+    async def forward(**kw):
+        return SimpleNamespace(message_id=1, video=None, document=None, audio=None, voice=None,
+                               sticker=sticker, photo=[])
+
+    bot.forward_message = forward
+    progress = SimpleNamespace(edit_text=lambda text, **kw: _noop([], text))
+
+    run(archive._run_backfill(make_context(store, bot), store, [store.get_file(950)], progress))
+    assert store.get_file(950)["extension"] == ".webm"

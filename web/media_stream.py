@@ -12,6 +12,7 @@ from aiohttp import web
 import mtproto
 
 from config import DATA_DIR
+from media import download_name
 from web.common import (
     log,
     BOT_DOWNLOAD_LIMIT,
@@ -251,7 +252,7 @@ def register(app: web.Application, ctx: Context) -> None:
         if download or headers["Content-Type"] == "application/pdf":
             # Only PDFs open in place. Anything else (HTML, SVG) must never render on this origin.
             how = "inline" if headers["Content-Type"] == "application/pdf" else "attachment"
-            headers["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(rec['filename'])}"
+            headers["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(download_name(rec))}"
         if not path.exists():
             if size <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
                 ok = await _fetch_to_cache(rec, path)

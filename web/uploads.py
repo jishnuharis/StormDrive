@@ -15,6 +15,7 @@ from cards import make_preview, needs_preview
 from config import ARCHIVE_CHAT_ID, DATA_DIR
 from media import TIMED_TYPES, classify_by_extension, effective_type, probe_duration
 from uploads import _media_of, build_record
+from media import detect_mime, mime_extension
 
 from web.common import (
     log,
@@ -89,6 +90,13 @@ def register(app: web.Application, ctx: Context) -> None:
                 await _db(store.log_upload, name, folder, size, "duplicate", note)
                 return _bad(note, 409)
             rec = build_record(msg.message_id, name, folder, classify_by_extension(name), kind, obj, size)
+            if not rec["extension"]:
+                if isinstance(source, bytes):
+                    head = source[:8192]
+                else:
+                    with source.open("rb") as handle:
+                        head = handle.read(8192)
+                rec["extension"] = mime_extension(detect_mime(head)) or None
             # Telegram reports no length for a file sent as a document.
             if isinstance(source, bytes) and rec["duration"] is None and effective_type(rec) in TIMED_TYPES:
                 rec["duration"] = await probe_duration(source)

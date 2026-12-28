@@ -15,7 +15,7 @@ from captions import parse_caption
 from inbox_rules import route_inbox
 from collections import deque
 from config import ARCHIVE_CHAT_ID
-from media import classify_by_extension, detect_mime, mime_to_type
+from media import MAGIC_AVAILABLE, classify_by_extension, detect_mime, guess_extension, mime_extension, mime_to_type
 from paths import normalize_path, now_ist_iso
 from session import INBOX, _upsert, owner_only, render, st_for
 from store import Store
@@ -88,6 +88,7 @@ def build_record(message_id: int, filename: str, folder: str, file_type: str, ki
         "tags": tags,
         "send_file_id": obj.file_id,  # lets inline mode send the file without copying it
         "send_kind": kind,
+        "extension": guess_extension(filename, kind, obj) or None,
     }
 
 
@@ -304,6 +305,8 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         if target is not None:
             folder = rec["folder"] = target
             store.create_folder(folder)
+    if not rec["extension"]:  # nothing in the name or from Telegram: look inside
+        rec["extension"] = await _detect_extension(ctx.bot, obj.file_id)
     store.add_file(rec)
     store.log_upload(rec["filename"] or _name_of(msg), rec["folder"], getattr(obj, "file_size", None),
                      "stored", None, copied.message_id)
@@ -315,6 +318,22 @@ async def store_media(ctx, msg, folder: str, force: bool = False, run: dict | No
         run["stored"] += 1
         run["folders"].add(folder)
         run["last"] = f"{views.esc(filename)} ({file_type})"
+
+
+async def _detect_extension(bot, file_id: str) -> str | None:
+    """Read the start of a file. "" means it was read and not recognised, None that reading failed."""
+    try:
+        import httpx
+
+        if not MAGIC_AVAILABLE:
+            return None
+        tg_file = await bot.get_file(file_id)
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(tg_file.file_path, headers={"Range": "bytes=0-8191"})
+            resp.raise_for_status()
+        return mime_extension(detect_mime(bytes(resp.content)))
+    except Exception:
+        return None
 
 
 async def _detect_document_type(ctx, file_id: str) -> str | None:

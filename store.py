@@ -82,6 +82,7 @@ FILE_COLUMNS = (
     "favourite", "share_token", "share_expires_at", "duration", "thumb_file_id",
     "card_file_id", "file_unique_id", "deleted_at", "trash_origin",
     "tags", "note", "share_once", "send_file_id", "send_kind", "modified_at",
+    "extension",
 )
 UPDATABLE_COLUMNS = set(FILE_COLUMNS) - {"message_id"}
 
@@ -118,7 +119,7 @@ class Store:
         have = {r["name"] for r in self._conn.execute("PRAGMA table_info(files)")}
         for column, kind in (("tags", "TEXT"), ("note", "TEXT"), ("share_once", "INTEGER"),
                              ("send_file_id", "TEXT"), ("send_kind", "TEXT"),
-                             ("modified_at", "TEXT")):
+                             ("modified_at", "TEXT"), ("extension", "TEXT")):
             if column not in have:
                 self._conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
         # Stamp a change to what the user sees; runs for bot and Mini App edits alike.

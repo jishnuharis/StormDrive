@@ -210,3 +210,22 @@ def test_prompt_and_answer_are_deleted(bot_env):
     say("Fresh")
     assert ("delete_message", 42, prompt) in bot.calls
     assert bot.calls[-1][0] == "send_photo"
+
+
+def test_extension_is_guessed_and_added_only_when_missing(bot_env):
+    from types import SimpleNamespace as N
+
+    from media import download_name, guess_extension
+
+    assert guess_extension("notes", "document", N(file_name="notes.DOCX")) == ".docx"
+    assert guess_extension("x", "document", N(mime_type="application/pdf")) == ".pdf"
+    assert guess_extension("x", "document", N(mime_type="application/octet-stream")) == ""
+    assert guess_extension("sticker_1", "sticker", N(is_animated=True)) == ".tgs"
+    assert guess_extension("sticker_1", "sticker", N(is_video=True)) == ".webm"
+    assert guess_extension("sticker_1", "sticker", N()) == ".webp"
+    assert download_name({"filename": "photo.jpg", "extension": ".jpg"}) == "photo.jpg"
+    assert download_name({"filename": "report v1.2", "extension": ".pdf"}) == "report v1.2.pdf"
+    assert download_name({"filename": "LICENSE", "extension": ""}) == "LICENSE"
+    store = make_store(bot_env)
+    store.add_file({"message_id": 900, "filename": "s", "folder": "Root", "type": "sticker", "extension": ".webp"})
+    assert store.get_file(900)["extension"] == ".webp"
