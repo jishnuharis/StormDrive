@@ -239,7 +239,7 @@
           hero(stats),
           h("div", { className: "actions home-actions" },
             h("button", { className: "primary", text: "Upload", on: { click: () => { openFolder("Root"); $("upload-input").click(); } } }),
-            button("New folder", async () => { await openFolder("Root"); openFolderPanel(); })),
+            button("New folder", async () => { await openFolder("Root"); newFolder(); })),
           ...section("Pinned folders", folderButtons(data.pins), "folders"),
           ...section("Recently used folders", folderButtons(data.folders), "folders"),
           ...section("Recent files", cards(data.files), "grid"));

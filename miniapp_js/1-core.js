@@ -162,7 +162,7 @@
       } else {
         const card = emptyState("This folder is empty", "Upload a file or create a folder.",
           h("button", { className: "primary", text: "Upload", on: { click: () => $("upload-input").click() } }));
-        card.append(button("New folder", openFolderPanel));
+        card.append(button("New folder", newFolder));
         box.replaceChildren(card);
       }
     }

@@ -435,3 +435,4 @@ body.selecting:has(#files-main:not([hidden])) .dock>.bar{display:none}
 #paste-dock>button{border-radius:50%;width:2rem;height:2rem;min-height:0;padding:0;display:grid;place-items:center}
 #paste-dock>.paste-fab{width:3.25rem;height:3.25rem;background:var(--accent);color:var(--ink)}
 body:has(#files-main[hidden]) #paste-dock,body.selecting #paste-dock{display:none}
+.drop.menu>.drop-title{font-weight:700;border-bottom:1px solid var(--line)}

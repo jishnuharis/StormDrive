@@ -60,6 +60,29 @@
       [h("div", { className: `picks ${kind === "color" ? "colors" : "icons"}` }, ...choices)]);
   }
 
+  // A second page of the same box, with a way back to the first.
+  const subMenu = (title, back, rows) => openDrop([item("back", title, back, "drop-title"), ...rows]);
+
+  function newFolder() {
+    const parent = state.mode === "folder" ? state.path : "Root";
+    const input = h("input", { placeholder: "Folder name", maxlength: "200", "aria-label": "Folder name" });
+    const style = { color: "blue", icon: "folder" };
+    const colors = h("div", { className: "picks colors" }), icons = h("div", { className: "picks icons" });
+    const paint = () => {
+      colors.replaceChildren(...FOLDER_COLORS.map((c) => h("button", { className: "dot tone-" + c, "aria-label": c + " colour",
+        "aria-pressed": String(c === style.color), on: { click: () => { style.color = c; paint(); } } })));
+      icons.replaceChildren(...FOLDER_ICONS.map((n) => h("button", { className: "pick", "aria-label": n,
+        "aria-pressed": String(n === style.icon), on: { click: () => { style.icon = n; paint(); } } }, icon(n, 22))));
+    };
+    paint();
+    openSheet("New folder", [input, colors, icons, h("button", { className: "primary", text: "Create", on: { click: async () => {
+      try {
+        await postJson("/api/folder/create", { parent, name: input.value, ...style });
+        closeSheet(); reload();
+      } catch (e) { showError(e); }
+    } } })]);
+  }
+
   function selectionMenu() {
     const files = [...state.picked], folders = [...pickedFolders], total = files.length + folders.length;
     const one = total === 1, onlyFiles = total && !folders.length, onlyFolders = total && !files.length;
@@ -71,9 +94,11 @@
       total && item("copy", "Copy", () => take("copy")),
       clip && one && onlyFolders && item("paste", "Paste into folder", () => paste(folders[0])),
       total && item("folder", "Move to…", () => (onlyFiles ? openPicker() : moveFolders())),
-      one && item("edit", "Rename", () => (folders.length ? renameFolder(folders[0]) : $("rename-btn").click())),
-      one && onlyFolders && item("sliders", "Change icon", () => styleFolder(folders[0], "icon")),
-      one && onlyFolders && item("chart", "Change colour", () => styleFolder(folders[0], "color")),
+      one && item("sliders", "Properties", () => subMenu("Properties", selectionMenu, [
+        item("edit", "Rename", () => (folders.length ? renameFolder(folders[0]) : $("rename-btn").click())),
+        onlyFolders && item("folder", "Change icon", () => styleFolder(folders[0], "icon")),
+        onlyFolders && item("chart", "Change colour", () => styleFolder(folders[0], "color")),
+      ])),
       onlyFiles && item("star", fav ? "Remove from favourites" : "Add to favourites", () => $("fav-btn").click()),
       onlyFolders && item(pinned ? "unpin" : "pin", pinned ? "Unpin" : "Pin", () => $("folder-pin").click()),
       one && item("share", "Share", () => openShareSheet(files.length ? { id: files[0] } : { path: folders[0] })),
@@ -94,15 +119,18 @@
     ]);
   }
 
+  const SORTS = [["newest", "Newest"], ["oldest", "Oldest"], ["alpha", "A to Z"], ["size", "Largest"]];
+  const sortMenu = () => subMenu("Sort by", mainMenu, SORTS.map(([v, text]) =>
+    item(state.sort === v ? "checkall" : "uncheck", text, () => { $("sort").value = v; $("sort").dispatchEvent(new Event("change")); })));
+
   function mainMenu() {
     const grid = document.documentElement.dataset.view === "grid";
     openDrop([
       item("checkall", "Select items", () => { state.selecting = true; updateBar(); refreshCards(); }),
-      item("folder", "New folder", openFolderPanel),
+      item("folder", "New folder", newFolder),
       item("upload", "Upload file", () => $("upload-input").click()),
       clip && item("paste", "Paste", () => paste()),
-      ...[["newest", "Newest"], ["oldest", "Oldest"], ["alpha", "A to Z"], ["size", "Largest"]].map(([v, text]) =>
-        item(state.sort === v ? "checkall" : "uncheck", `Sort: ${text}`, () => { $("sort").value = v; $("sort").dispatchEvent(new Event("change")); })),
+      item("sliders", "Sort by", sortMenu),
       item("files", grid ? "List view" : "Grid view", () => { pref("view", grid ? "list" : "grid"); applyPrefs(); }),
       item("gear", "Settings", () => showTab("more")),
       item("info", "About", openAbout),
