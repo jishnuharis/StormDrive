@@ -91,7 +91,7 @@ header>.row:first-child select{flex:1}
 input[type=checkbox]{flex:none;width:1.375rem;height:1.375rem;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
 label.field,label.info{display:flex;flex-wrap:nowrap;gap:.75rem;align-items:center;min-height:2.75rem}
 .picker-box .field>select{flex:1}
-.picker-box>select,.picker-box>button{display:block;width:100%;margin:.5rem 0}
+.picker-box>select,.picker-box>button,.picker-box>input{display:block;width:100%;margin:.5rem 0}
 .field>button{flex:none}
 .bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 .bar>#picked{grid-column:1/-1}
@@ -353,8 +353,19 @@ select.opt{padding-right:1.75rem}
 .folder.tone-red .ico,.folder.tone-purple .ico,.folder.tone-blue .ico,.folder.tone-yellow .ico,.folder.tone-orange .ico,.folder.tone-green .ico{color:var(--tone)}
 .picks{display:flex;flex-wrap:wrap;gap:.625rem;justify-content:center;margin:.375rem 0}
 .picks.colors .dot{width:2.125rem;height:2.125rem;min-height:2.125rem;padding:0;border:2px solid transparent;border-radius:50%;background:var(--tone)}
-.picks .dot.tone-red{--tone:#f87171}.picks .dot.tone-purple{--tone:#a78bfa}.picks .dot.tone-blue{--tone:#60a5fa}
-.picks .dot.tone-yellow{--tone:#facc15}.picks .dot.tone-orange{--tone:#fb923c}.picks .dot.tone-green{--tone:#4ade80}
+.tone-red{--tone:#f87171}.tone-purple{--tone:#a78bfa}.tone-blue{--tone:#60a5fa}
+.tone-yellow{--tone:#facc15}.tone-orange{--tone:#fb923c}.tone-green{--tone:#4ade80}
+.folder-preview{display:flex;align-items:center;gap:.875rem;padding:.75rem;margin:.25rem 0 .5rem;background:var(--card);border:1px solid var(--line);border-radius:1.125rem}
+.folder-preview .tile{flex:none;width:3.25rem;height:3.25rem;display:grid;place-items:center;border-radius:1rem;background:var(--tone);color:var(--ink);box-shadow:0 .375rem 1rem -.5rem var(--tone);transition:background-color .25s var(--ease),box-shadow .25s var(--ease)}
+.folder-preview .tile .ico{color:inherit}
+.folder-info{min-width:0;display:flex;flex-direction:column;gap:2px}
+.folder-info b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.0625rem}
+.folder-info small{color:var(--hint)}
+.folder-field,.folder-group{display:flex;flex-direction:column;gap:.375rem;margin:.625rem 0}
+.folder-field>span,.folder-group>span{font-size:.8125rem;font-weight:600;color:var(--hint)}
+.folder-field input{width:100%;flex:none;min-height:2.875rem;font-size:1rem}
+.folder-group .picks{justify-content:flex-start;margin:0}
+
 .picks .dot[aria-pressed=true]{box-shadow:0 0 0 2px var(--card),0 0 0 .25rem var(--fg)}
 .picks.icons .pick{width:2.875rem;height:2.875rem;min-height:2.875rem;padding:0;display:grid;place-items:center;border-radius:.875rem}
 .picks.icons .pick .ico{color:var(--hint)}
@@ -392,6 +403,8 @@ button{transition:transform .2s var(--ease),background-color .2s var(--ease),col
 /* press: every button sinks and brightens while held, then springs back on release */
 button,[role=button]{transition:transform .32s cubic-bezier(.34,1.56,.64,1),background-color .2s var(--ease),color .2s var(--ease),opacity .2s var(--ease),filter .2s var(--ease),box-shadow .2s var(--ease)}
 button:active:not(:disabled),[role=button]:active{transform:scale(.94);filter:brightness(1.12);transition-duration:.08s}
+/* rows in a menu share border lines: they brighten when pressed but never move, so the lines stay put */
+.menu>button:active:not(:disabled){transform:none}
 .picker,.screen,#toast{transition:opacity .22s var(--ease),visibility .22s}
 /* stay rendered while hidden so the panel and its backdrop can fade out as one */
 .picker[hidden],.screen[hidden],#toast[hidden]{display:flex!important;opacity:0;visibility:hidden;pointer-events:none}

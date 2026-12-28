@@ -65,22 +65,43 @@
 
   function newFolder() {
     const parent = state.mode === "folder" ? state.path : "Root";
-    const input = h("input", { placeholder: "Folder name", maxlength: "200", "aria-label": "Folder name" });
     const style = { color: "blue", icon: "folder" };
+    const input = h("input", { placeholder: "Folder name", maxlength: "200", "aria-label": "Folder name", autocomplete: "off" });
+    const tile = h("div", { className: "tile" });
+    const title = h("b", { text: "Untitled folder" });
+    const where = h("small", { text: "In " + (parent === "Root" ? "My Drive" : parent.split("/").pop()) });
     const colors = h("div", { className: "picks colors" }), icons = h("div", { className: "picks icons" });
+    const create = h("button", { className: "primary", text: "Create folder" });
     const paint = () => {
+      const name = input.value.trim();
+      tile.className = "tile tone-" + style.color;
+      tile.replaceChildren(icon(style.icon, 26));
+      title.textContent = name || "Untitled folder";
+      create.disabled = !name;
       colors.replaceChildren(...FOLDER_COLORS.map((c) => h("button", { className: "dot tone-" + c, "aria-label": c + " colour",
         "aria-pressed": String(c === style.color), on: { click: () => { style.color = c; paint(); } } })));
       icons.replaceChildren(...FOLDER_ICONS.map((n) => h("button", { className: "pick", "aria-label": n,
         "aria-pressed": String(n === style.icon), on: { click: () => { style.icon = n; paint(); } } }, icon(n, 22))));
     };
-    paint();
-    openSheet("New folder", [input, colors, icons, h("button", { className: "primary", text: "Create", on: { click: async () => {
+    const submit = async () => {
+      if (!input.value.trim()) return;
+      create.disabled = true;
       try {
         await postJson("/api/folder/create", { parent, name: input.value, ...style });
         closeSheet(); reload();
-      } catch (e) { showError(e); }
-    } } })]);
+      } catch (e) { create.disabled = false; showError(e); }
+    };
+    input.addEventListener("input", paint);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+    create.addEventListener("click", submit);
+    paint();
+    openSheet("New folder", [
+      h("div", { className: "folder-preview" }, tile, h("div", { className: "folder-info" }, title, where)),
+      h("label", { className: "folder-field" }, h("span", { text: "Name" }), input),
+      h("div", { className: "folder-group" }, h("span", { text: "Colour" }), colors),
+      h("div", { className: "folder-group" }, h("span", { text: "Icon" }), icons),
+      create,
+    ]);
   }
 
   function selectionMenu() {

@@ -44,6 +44,23 @@ assert(await ev(()=>!!document.querySelector('#view .swatch[aria-pressed="true"]
 // Press feedback: buttons animate their transform, and the pressed one shrinks.
 const tp=await ev(()=>getComputedStyle(document.querySelector("#view .segment button")).transitionProperty);
 assert(/transform/.test(tp),"buttons animate on press");
+// Menu rows: pressing one brightens it but never moves it, so the line between rows stays still.
+const row=await ev(()=>{const r=document.querySelector("#view .menu>button").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,top:r.top};});
+await p.mouse.move(row.x,row.y);await p.mouse.down();await wait(150);
+const held=await ev(()=>{const el=document.querySelector("#view .menu>button:active");return el?getComputedStyle(el).transform:"not pressed";});
+await p.mouse.up();await wait(300);
+assert.notStrictEqual(held,"not pressed","the press state applied");
+assert(held==="none"||held==="matrix(1, 0, 0, 1, 0, 0)","menu row does not move when pressed: "+held);
+// New folder: the name field fills the sheet, Create waits for a name, and the preview follows the name.
+await ev(()=>[...document.querySelectorAll("[data-tab]")].find(t=>t.dataset.tab==="files").click());await wait(400);
+await ev(()=>[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="New folder").click());await wait(400);
+const fit=await ev(()=>{const i=document.querySelector("#sheet input[aria-label='Folder name']").getBoundingClientRect();const b=document.querySelector("#sheet-box").getBoundingClientRect();return {field:i.width,box:b.width};});
+assert(fit.field>=fit.box-64,"name field fills the sheet: "+JSON.stringify(fit));
+assert.strictEqual(await ev(()=>document.querySelector("#sheet .primary").disabled),true,"Create waits for a name");
+await p.type("#sheet input[aria-label='Folder name']","Trips");
+assert.strictEqual(await ev(()=>document.querySelector("#sheet .folder-info b").textContent),"Trips","the preview follows the name");
+assert.strictEqual(await ev(()=>document.querySelector("#sheet .primary").disabled),false,"Create is ready once there is a name");
+await ev(()=>document.querySelector("#sheet .actions button").click());await wait(300);
 assert.deepStrictEqual(errs,[],"no page errors");
 console.log("settings ok");
 }finally{await b.close();srv.close();}});
