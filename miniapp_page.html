@@ -21,7 +21,7 @@
     <button id="tools-btn" aria-label="Sort and folder actions" aria-expanded="false">⋮</button>
   </div>
   <div id="folder-tools" class="row gap-top" hidden>
-    <select id="sort">
+    <select id="sort" aria-label="Sort by">
       <option value="newest">Newest</option>
       <option value="oldest">Oldest</option>
       <option value="alpha">A to Z</option>
@@ -46,12 +46,12 @@
 <main id="view" hidden></main>
 <main id="files-main">
   <div id="chips" class="chips">
-    <button data-filter="all" class="chip on">All</button>
-    <button data-filter="photo" class="chip">Photos</button>
-    <button data-filter="video" class="chip">Videos</button>
-    <button data-filter="document" class="chip">Docs</button>
-    <button data-filter="audio" class="chip">Music</button>
-    <button data-filter="other" class="chip">Other</button>
+    <button data-filter="all" class="chip on" aria-pressed="true">All</button>
+    <button data-filter="photo" class="chip" aria-pressed="false">Photos</button>
+    <button data-filter="video" class="chip" aria-pressed="false">Videos</button>
+    <button data-filter="document" class="chip" aria-pressed="false">Docs</button>
+    <button data-filter="audio" class="chip" aria-pressed="false">Music</button>
+    <button data-filter="other" class="chip" aria-pressed="false">Other</button>
   </div>
   <div id="status">Loading...</div>
   <div id="folders-wrap" hidden><h3>Folders</h3><div id="folders" class="folders"></div></div>
@@ -80,11 +80,11 @@
   </div>
 </div>
 <div id="mini" class="mini" hidden></div>
-<nav id="tabs"><button data-tab="home">Home</button><button data-tab="files">Files</button><button data-tab="recent">Recent</button><button data-tab="saved">Saved</button><button data-tab="more">Settings</button></nav>
+<nav id="tabs"><button data-tab="home" aria-current="page">Home</button><button data-tab="files">Files</button><button data-tab="recent">Recent</button><button data-tab="saved">Saved</button><button data-tab="more">Settings</button></nav>
 
 <div id="picker" class="picker" hidden>
-  <div class="picker-box">
-    <h3>Move to</h3>
+  <div class="picker-box" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+    <h3 id="picker-title">Move to</h3>
     <div id="picker-list" class="picker-list"></div>
     <button id="picker-close">Close</button>
   </div>

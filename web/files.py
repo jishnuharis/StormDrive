@@ -23,6 +23,8 @@ from web.common import (
 )
 from web.context import Context
 
+TRASH_PAGE = 500
+
 
 def register(app: web.Application, ctx: Context) -> None:
     bot, store = ctx.bot, ctx.store
@@ -52,6 +54,8 @@ def register(app: web.Application, ctx: Context) -> None:
         suffix = Path(rec["filename"]).suffix
         if suffix and classify_by_extension(name) == "other" and not name.lower().endswith(suffix.lower()):
             name = _clean_name(name + suffix) or name
+        if await _db(store.name_taken, rec["folder"], name, mid):
+            return _bad("A file with that name is already in this folder.", 409)
         await _db(store.update_file, mid, filename=name)
         return web.json_response({"name": name})
 
@@ -118,13 +122,19 @@ def register(app: web.Application, ctx: Context) -> None:
         trashed = await _db(services.trash_files, store, ids)
         return web.json_response({"trashed": len(trashed)})
 
-    async def trash_list(_request):
+    async def trash_list(request):
+        try:
+            offset = max(0, int(request.query.get("offset", "0")))
+        except ValueError:
+            offset = 0
+        everything = await _db(store.list_trash)
         items = [{
             "id": r["message_id"], "name": r["filename"],
             "folder": r.get("trash_origin") or r["folder"],
             "deleted_at": r.get("deleted_at"), "size": r.get("file_size"),
-        } for r in (await _db(store.list_trash))[:500]]
-        return web.json_response({"files": items})
+        } for r in everything[offset:offset + TRASH_PAGE]]
+        return web.json_response({"files": items, "total": len(everything),
+                                  "has_more": offset + TRASH_PAGE < len(everything)})
 
     async def restore(request):
         checked = await ctx.batch(request, trashed=True)
@@ -142,15 +152,8 @@ def register(app: web.Application, ctx: Context) -> None:
         if isinstance(checked, web.Response):
             return checked
         ids, _body = checked
-        left_in_archive = 0
-        for mid in ids:
-            await _db(store.hard_delete_file, mid)
-            try:
-                await bot.delete_message(chat_id=ARCHIVE_CHAT_ID, message_id=mid)
-            except Exception:
-                log.warning("Could not delete archive message %s", mid, exc_info=True)
-                left_in_archive += 1
-        return web.json_response({"deleted": len(ids), "left_in_archive": left_in_archive})
+        deleted, kept = await services.delete_forever(bot, ARCHIVE_CHAT_ID, store, ids)
+        return web.json_response({"deleted": len(deleted), "left_in_archive": len(kept)})
 
     async def bulk(request):
         checked = await ctx.batch(request)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import mimetypes
+import secrets
 from pathlib import Path
 from urllib.parse import quote
-import mimetypes
 from aiohttp import web
 import mtproto
 
@@ -21,6 +23,8 @@ from web.common import (
     check_stream_token,
     _cache_file,
     _trim_cache,
+    parse_range,
+    SECURITY_HEADERS,
 )
 from web.context import Context
 
@@ -60,9 +64,50 @@ def register(app: web.Application, ctx: Context) -> None:
         _trim_cache()
         return True
 
+    async def _download_large(rec: dict) -> bytes:
+        """A picture over 20 MB, fetched whole over MTProto."""
+        VIDEO_CACHE.mkdir(parents=True, exist_ok=True)
+        part = VIDEO_CACHE / f"preview-{rec['message_id']}-{secrets.token_hex(4)}.part"
+        try:
+            if not await mtproto.download(rec["message_id"], part, whole=True):
+                raise OSError("too large or missing")
+            return await asyncio.to_thread(part.read_bytes)
+        finally:
+            part.unlink(missing_ok=True)
+
     async def _download(file_id: str) -> bytes:
         tg_file = await bot.get_file(file_id)
         return bytes(await tg_file.download_as_bytearray())
+
+    async def _stream_direct(request, rec: dict, headers: dict) -> web.StreamResponse:
+        """Serve a file too large to cache, reading just the requested range from Telegram."""
+        mid = rec["message_id"]
+        try:
+            size = await mtproto.size_of(mid)
+        except Exception:
+            log.warning("could not read %s", mid, exc_info=True)
+            return _bad("Could not load the file. Try again.", 502)
+        if not size:
+            return _bad("That file is no longer in the archive.", 404)
+        try:
+            wanted = parse_range(request.headers.get("Range"), size)
+        except ValueError:
+            return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
+        start, end = wanted or (0, size - 1)
+        response = web.StreamResponse(status=206 if wanted else 200, headers=headers)
+        response.content_length = end - start + 1
+        if wanted:
+            response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        await response.prepare(request)
+        try:
+            async for chunk in mtproto.iter_bytes(mid, start, end):
+                await response.write(chunk)
+            await response.write_eof()
+        except ConnectionError:
+            pass  # the player moved on or was closed
+        return response
 
     async def preview(request):
         rec = await ctx.live_file(int(request.match_info["id"]))
@@ -71,10 +116,11 @@ def register(app: web.Application, ctx: Context) -> None:
         mime = "image/jpeg" if rec["send_kind"] == "photo" else mimetypes.guess_type(rec["filename"])[0]
         if not mime or not mime.startswith("image/"):
             return _bad("No preview for this file.", 415)
-        if not rec.get("send_file_id") or (rec.get("file_size") or 0) > BOT_DOWNLOAD_LIMIT:
+        large = (rec.get("file_size") or 0) > BOT_DOWNLOAD_LIMIT
+        if not rec.get("send_file_id") or (large and not mtproto.enabled()):
             return _bad("Too large to preview here. Open it in the chat.", 413)
         try:
-            data = await _download(rec["send_file_id"])
+            data = await (_download_large(rec) if large else _download(rec["send_file_id"]))
         except Exception:
             return _bad("Could not load the preview. Try again.", 502)
         return web.Response(body=data, content_type=mime, headers={"Cache-Control": "private, max-age=600"})
@@ -116,6 +162,8 @@ def register(app: web.Application, ctx: Context) -> None:
                 ok = await _fetch_to_cache(rec, path)
             elif size <= PLAY_LIMIT and mtproto.enabled():
                 ok = await _fetch_via_mtproto(rec, path)
+            elif mtproto.enabled():
+                return await _stream_direct(request, rec, headers)
             else:
                 return _bad("This video is too large to play here. Open it in the chat.", 413)
             if not ok:

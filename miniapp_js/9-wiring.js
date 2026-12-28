@@ -23,6 +23,19 @@
   });
   const watcher = new MutationObserver(syncBack);
   ["picker", "sheet", "screen", "view", "bar"].forEach((id) => watcher.observe($(id), { attributes: true, attributeFilter: ["hidden"] }));
+  // Tab stays inside an open sheet or picker.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const box = !$("picker").hidden ? $("picker").firstElementChild : !$("sheet").hidden ? $("sheet-box") : null;
+    if (!box) return;
+    const stops = [...box.querySelectorAll("button, input, select, textarea, summary, a[href], [tabindex='0']")]
+      .filter((el) => !el.disabled && el.getClientRects().length);
+    if (!stops.length) return;
+    const first = stops[0], last = stops[stops.length - 1];
+    const inside = box.contains(document.activeElement) && document.activeElement !== box;
+    if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+  });
   document.addEventListener("keydown", (e) => {
     const open = overlays()[0];
     if (e.key === "Escape") {
@@ -173,7 +186,10 @@
   document.querySelectorAll("#chips .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       state.filter = chip.dataset.filter;
-      document.querySelectorAll("#chips .chip").forEach((c) => c.classList.toggle("on", c === chip));
+      document.querySelectorAll("#chips .chip").forEach((c) => {
+        c.classList.toggle("on", c === chip);
+        c.setAttribute("aria-pressed", String(c === chip));
+      });
       reload();
     });
   });
@@ -199,7 +215,10 @@
   applySort();
   updateBar();
   async function boot() {
-    try { await api("/api/me"); }
+    try {
+      const me = await (await api("/api/me")).json();
+      if (me.max_upload) maxUpload = me.max_upload;
+    }
     catch (e) { if (e.message === SESSION_MSG) return showGuest(); /* offline: the views offer a retry */ }
     loadFolder("Root");
     showTab(pref("start") === "files" ? "files" : "home");

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import services
 from dbthread import db
 from errors import friendly
 
@@ -95,13 +96,9 @@ def _is_valid_sqlite(path: Path) -> bool:
 async def purge_expired_trash(bot, store: Store) -> int:
     from config import TRASH_DAYS
 
-    ids = await db(store.purge_trash, TRASH_DAYS)
-    for mid in ids:
-        try:
-            await bot.delete_message(ARCHIVE_CHAT_ID, mid)
-        except Exception:
-            pass
-    return len(ids)
+    ids = await db(store.expired_trash, TRASH_DAYS)
+    deleted, _kept = await services.delete_forever(bot, ARCHIVE_CHAT_ID, store, ids)
+    return len(deleted)
 
 
 async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:

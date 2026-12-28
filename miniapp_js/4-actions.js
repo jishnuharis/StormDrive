@@ -61,7 +61,7 @@
   function openFolderPanel() {
     if (state.mode !== "folder") { setStatus("Open a folder first."); return; }
     const path = state.path;
-    const newInput = h("input", { placeholder: "New folder name", maxlength: "200" });
+    const newInput = h("input", { placeholder: "New folder name", maxlength: "200", "aria-label": "New folder name" });
     let color = "blue", iconName = "folder";
     const colorDots = h("div", { className: "picks colors" });
     const iconRow = h("div", { className: "picks icons" });
@@ -90,7 +90,7 @@
         } } })),
     ];
     if (path !== "Root") {
-      const renameInput = h("input", { value: path.split("/").pop(), maxlength: "200" });
+      const renameInput = h("input", { value: path.split("/").pop(), maxlength: "200", "aria-label": "Folder name" });
       children.push(
         h("button", { text: "Move folder", on: { click: () => openFolderMove(path) } }),
         h("button", { text: "Copy folder", on: { click: () => openFolderMove(path, "copy") } }),
@@ -142,16 +142,26 @@
         const data = await postJson("/api/trash/delete", { ids: files.slice(i, i + 50).map((f) => f.id) });
         left += data.left_in_archive;
       }
-      setStatus(left ? `Deleted from the drive, but ${left} file(s) are still in the Telegram archive.` : "Deleted for good.");
+      setStatus(left ? `${left} file(s) could not be deleted from Telegram and stayed in Trash.` : "Deleted for good.");
     } catch (e) { showError(e); }
     openTrash();
     reload();
   }
 
-  async function openTrash() {
+  // The server sends Trash in pages. Fetch pages until at least `wanted` files are loaded.
+  async function loadTrash(wanted) {
+    const data = { files: [], total: 0, has_more: false };
+    do {
+      const page = await (await api(`/api/trash?offset=${data.files.length}`)).json();
+      data.files.push(...page.files);
+      Object.assign(data, { total: page.total, has_more: page.has_more });
+    } while (data.has_more && data.files.length < wanted);
+    return data;
+  }
+
+  async function openTrash(wanted = 1) {
     try {
-      const res = await api("/api/trash");
-      const data = await res.json();
+      const data = await loadTrash(wanted);
       const rows = data.files.length
         ? data.files.map((f) => h("div", { className: "listrow" },
             h("div", { className: "label" }, h("div", { className: "one", text: f.name }),
@@ -173,7 +183,10 @@
         openTrash();
         reload();
       } } }));
-      if (data.files.length) rows.push(h("button", { className: "danger", text: "Empty Trash", on: { click: () => deleteForever(data.files) } }));
+      if (data.files.length) rows.push(h("button", { className: "danger", text: "Empty Trash", on: { click: async () => {
+        try { deleteForever((await loadTrash(Infinity)).files); } catch (e) { showError(e); }
+      } } }));
+      if (data.has_more) rows.push(button("Load more", () => openTrash(data.files.length + 1)));
       rows.forEach((row) => { if (row.classList?.contains("listrow")) row.querySelectorAll("button").forEach((b) => {
         const label = b.textContent;
         b.setAttribute("aria-label", label);

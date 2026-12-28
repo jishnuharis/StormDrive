@@ -52,6 +52,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         suffix = Path(old["filename"]).suffix if old else ""
         if suffix and classify_by_extension(text) == "other" and not text.lower().endswith(suffix.lower()):
             text += suffix
+        problem = None
+        if "/" in text:
+            problem = "⚠️ File names cannot contain '/'."
+        elif old and store.name_taken(old["folder"], text, mid):
+            problem = "⚠️ A file with that name is already in this folder."
+        if problem:
+            _remember(st, update.message, await update.message.reply_text(problem))
+            return
         await clear_prompt(context, chat_id, st, update.message)
         if store.update_file(mid, filename=text):
             await update.message.reply_text(f"✅ Renamed to {text}.")
@@ -117,6 +125,11 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         ids = st.get("pending_data") or []
         recs = [store.get_file(m) for m in ids]
         recs = sorted([r for r in recs if r], key=lambda r: r.get("stored_at") or "")
+        if "/" in text:
+            await update.message.reply_text("⚠️ File names cannot contain '/'. Nothing was renamed.")
+            st.update(pending=None, pending_data=None)
+            await show_listing(context, None, chat_id, st)
+            return
         if "{n}" not in text:
             text = text + " {n}"
         for i, rec in enumerate(recs, start=1):
@@ -124,7 +137,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             suffix = Path(rec["filename"]).suffix
             if suffix and not new_name.lower().endswith(suffix.lower()):
                 new_name += suffix
-            store.update_file(rec["message_id"], filename=new_name)
+            if new_name != rec["filename"]:
+                store.update_file(rec["message_id"],
+                                  filename=store.unique_name(rec["folder"], rec["type"], new_name))
         st.update(pending=None, pending_data=None, multi=False, selected=set())
         await update.message.reply_text(f"✅ Renamed {len(recs)} file(s).")
         await show_listing(context, None, chat_id, st)

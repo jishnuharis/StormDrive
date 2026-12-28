@@ -216,7 +216,11 @@
     document.querySelector("header").hidden = !files;
     $("files-main").hidden = !files;
     $("view").hidden = files;
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+    document.querySelectorAll("#tabs button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.tab === tab);
+      if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     syncBack();
     if (files) return;
     const view = $("view");
@@ -300,9 +304,9 @@
   };
 
   function listTools(view) {
-    const q = h("input", { type: "search", placeholder: "Search this list" });
-    const type = h("select", {}, ...["all", "photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
-    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
+    const q = h("input", { type: "search", placeholder: "Search this list", "aria-label": "Search this list" });
+    const type = h("select", { "aria-label": "File type" }, ...["all", "photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
+    const sort = h("select", { "aria-label": "Sort by" }, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
     const cardsNow = [...view.querySelectorAll(".file")];
     const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
     const apply = () => cardsNow.forEach((c) => {

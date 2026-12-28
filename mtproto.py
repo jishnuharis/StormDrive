@@ -48,15 +48,60 @@ async def _fetch_range(client, media, out, start: int, end: int, size: int) -> N
         out.write(chunk)
 
 
-async def download(message_id: int, target: Path, whole: bool = False) -> bool:
-    """Save an archive file to ``target``. Unless ``whole``, the middle is left empty."""
+async def _message(message_id: int):
+    """The client, and the archive message with this ID (None if it is gone)."""
+    from telethon import utils
+
+    client = await _get_client()
+    peer_id, peer_type = utils.resolve_id(ARCHIVE_CHAT_ID)
+    peer = await client.get_input_entity(peer_type(peer_id))
+    return client, await client.get_messages(peer, ids=message_id)
+
+
+async def upload(path: Path, name: str) -> int:
+    """Send a file of up to 2000 MB to the archive group as a document. Returns its message ID."""
     from telethon import utils
     from telethon.tl import types
 
     client = await _get_client()
     peer_id, peer_type = utils.resolve_id(ARCHIVE_CHAT_ID)
     peer = await client.get_input_entity(peer_type(peer_id))
-    message = await client.get_messages(peer, ids=message_id)
+    message = await client.send_file(
+        peer, str(path), force_document=True, attributes=[types.DocumentAttributeFilename(name)])
+    return message.id
+
+
+async def size_of(message_id: int) -> int | None:
+    """The size of an archive file, or None if it cannot be read."""
+    _client_, message = await _message(message_id)
+    if message is None or message.file is None:
+        return None
+    return message.file.size
+
+
+async def iter_bytes(message_id: int, start: int, end: int):
+    """Yield the bytes from ``start`` to ``end`` (inclusive) of an archive file."""
+    client, message = await _message(message_id)
+    if message is None or message.file is None:
+        return
+    skip = start % CHUNK  # offsets must be a multiple of the request size
+    left = end - start + 1
+    async for chunk in client.iter_download(
+            message.media, offset=start - skip, request_size=CHUNK, file_size=message.file.size):
+        piece = bytes(chunk[skip:skip + left])
+        skip = 0
+        if piece:
+            left -= len(piece)
+            yield piece
+        if left <= 0:
+            break
+
+
+async def download(message_id: int, target: Path, whole: bool = False) -> bool:
+    """Save an archive file to ``target``. Unless ``whole``, the middle is left empty."""
+    from telethon.tl import types
+
+    client, message = await _message(message_id)
     if message is None or message.file is None or not isinstance(message.media, types.MessageMediaDocument):
         return False
     size = message.file.size

@@ -229,7 +229,10 @@
 
   function refreshCards() {
     document.querySelectorAll("#files .file").forEach((card) => {
-      card.classList.toggle("picked", state.picked.has(Number(card.dataset.id)));
+      const on = state.picked.has(Number(card.dataset.id));
+      card.classList.toggle("picked", on);
+      if (state.selecting) card.setAttribute("aria-pressed", String(on));
+      else card.removeAttribute("aria-pressed");
     });
     updateBar();
   }

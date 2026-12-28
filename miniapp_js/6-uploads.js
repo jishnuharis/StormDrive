@@ -11,6 +11,8 @@
   const retryable = (u) => (u.state === "failed" || u.state === "cancelled") && !u.tooBig;
   const pausable = (u) => u.state === "waiting" || (u.state === "active" && !u.finishing);
   const cancellable = (u) => (u.state === "waiting" || u.state === "paused" || u.state === "active") && !u.finishing;
+  let maxUpload = 50e6; // the server says how much it can take
+  const sizeLabel = () => (maxUpload > 1e9 ? "2000 MB" : "50 MB");
   const CHUNK_BYTES = 2 * 1024 * 1024; // each chunk is sent on its own, so a pause or dropped connection loses at most one chunk
   const authHeaders = (extra = {}) => ({ "X-Init-Data": initData, ...extra });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -154,8 +156,13 @@
       }
       item.finishing = true;
       setItem(item, "active", "Saving to Telegram...");
-      const done = await send(item, `/api/upload/${id}/finish${item.force ? "?force=1" : ""}`, {
-        method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" });
+      let done;
+      for (;;) {
+        done = await send(item, `/api/upload/${id}/finish${item.force ? "?force=1" : ""}`, {
+          method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: "{}" });
+        if (done.status !== 202) break; // 202: the server is still sending a large file
+        await sleep(4000);
+      }
       item.finishing = false;
       const data = await readJson(done);
       if (done.ok) return setItem(item, "done", "Done");
@@ -192,7 +199,7 @@
   async function chooseUpload(files) {
     try {
       const { folders } = await (await api("/api/folders")).json();
-      const pick = h("select", {}, ...[...new Set(["Root", ...folders])].map((f) => h("option", { value: f, text: f })));
+      const pick = h("select", { "aria-label": "Destination folder" }, ...[...new Set(["Root", ...folders])].map((f) => h("option", { value: f, text: f })));
       const want = { Root: "Root", last: pref("lastdest") }[pref("updest")];
       pick.value = want === "Root" || folders.includes(want) ? want : state.path;
       let chosen = [...files];
@@ -212,9 +219,9 @@
   function uploadFiles(files, folder) {
     pref("lastdest", folder);
     files.forEach((file) => {
-      const tooBig = file.size > 50e6;
+      const tooBig = file.size > maxUpload;
       queue.push({ file, folder, force: false, tooBig, uploadId: null, progress: 0, paused: false, finishing: false,
-        state: tooBig ? "failed" : "waiting", note: tooBig ? "Over 50 MB. Send it in the chat." : "Waiting" });
+        state: tooBig ? "failed" : "waiting", note: tooBig ? `Over ${sizeLabel()}. Send it in the chat.` : "Waiting" });
     });
     openUploads();
     pump();

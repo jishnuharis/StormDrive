@@ -24,10 +24,10 @@ def back_menu_rows() -> list[list[B]]:
     return [[B("🏠 Main menu", callback_data="menu")]]
 
 
-def paginate(items: list, page: int) -> tuple[list, int, int]:
-    total_pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
+def paginate(items: list, page: int, size: int = PAGE_SIZE) -> tuple[list, int, int]:
+    total_pages = max(1, (len(items) + size - 1) // size)
     page = max(0, min(page, total_pages - 1))
-    chunk = items[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+    chunk = items[page * size:(page + 1) * size]
     return chunk, page, total_pages
 
 
@@ -70,15 +70,19 @@ def file_label(rec: dict, multi: bool = False, selected: bool = False, number: i
     return f"{mark}{num}{fav}{icon} {rec['filename']}"[:60]
 
 
-def main_menu(pins: list[str] | None = None) -> InlineKeyboardMarkup:
+def main_menu(pins: list[str] | None = None, pin_page: int = 0) -> InlineKeyboardMarkup:
+    shown, pin_page, pin_pages = paginate(pins or [], pin_page, 6)
     pinned = [B(f"📌 {p.rsplit('/', 1)[-1]}"[:30], callback_data=f"pin:{i}")
-              for i, p in enumerate((pins or [])[:6])]
+              for i, p in enumerate(shown, start=pin_page * 6)]
     pin_rows = [pinned[i:i + 2] for i in range(0, len(pinned), 2)]
+    pin_nav = nav_row(pin_page, pin_pages, prefix="pp")
+    if pin_nav:
+        pin_rows.append(pin_nav)
     return InlineKeyboardMarkup(pin_rows + [
         [B("📂 Browse", callback_data="m:browse"), B("📥 Store", callback_data="m:store")],
         [B("📋 Recent", callback_data="m:recent"), B("⭐ Favourites", callback_data="m:favs")],
         [B("🔍 Search", callback_data="m:search"), B("🗂 By type", callback_data="m:bytype")],
-        [B("✏️ Rename", callback_data="m:rename"), B("🗑 Delete", callback_data="m:delete")],
+        [B("✏️ Rename", callback_data="m:rename"), B("➖ Delete", callback_data="m:delete")],
         [B("📨 Inbox", callback_data="m:inbox"), B("🗑 Trash", callback_data="m:trash")],
         [B("📊 Stats", callback_data="m:stats"), B("📦 Storage Explorer", callback_data="m:storage")],
         [B("🔖 Tags", callback_data="m:tags"), B("🧹 Duplicates", callback_data="m:dupes")],
@@ -134,7 +138,7 @@ def listing(store, st: dict) -> tuple[str, InlineKeyboardMarkup]:
             elif mode == "rename":
                 rows.append([B(file_label(rec), callback_data=f"ren:{mid}")])
             elif mode == "delete":
-                rows.append([B(file_label(rec), callback_data=f"del:{mid}")])
+                rows.append([B(file_label(rec), callback_data=f"delq:{mid}")])
             else:  # store / move / copy / movefolder show files without acting on them
                 rows.append([B(file_label(rec), callback_data="noop")])
 
@@ -249,18 +253,22 @@ def results_view(title: str, mids_or_recs: list, st: dict, page_key: str = "rp",
     return text, InlineKeyboardMarkup(undo_rows(st) + rows + controls)
 
 
-def timeline_menu(store, now) -> tuple[str, InlineKeyboardMarkup]:
+def timeline_menu(store, now, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     quick = []
     for key in ("t", "w"):
         title, start, end = bounds_for(key, now)
         quick.append(B(f"{title} ({len(store.stored_between(start, end))})", callback_data=f"tl:{key}"))
     rows = [quick]
-    months = store.stored_months()[:12]
+    months = store.stored_months()
+    shown, page, total_pages = paginate(months, page, 12)
     month_buttons = [
         B(f"{datetime.strptime(month, '%Y-%m').strftime('%b %Y')} ({count})", callback_data=f"tl:m:{month}")
-        for month, count in months
+        for month, count in shown
     ]
     rows += [month_buttons[i:i + 2] for i in range(0, len(month_buttons), 2)]
+    nav = nav_row(page, total_pages, prefix="tlm")
+    if nav:
+        rows.append(nav)
     text = "🕒 <b>Timeline</b>\nChoose when files were stored."
     if not months:
         text += "\n<i>No files stored yet.</i>"

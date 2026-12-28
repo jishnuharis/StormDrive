@@ -110,6 +110,9 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        # So that INSERT OR REPLACE also removes the old row from the search index.
+        self._conn.execute("PRAGMA recursive_triggers=ON")
+        self._conn.create_function("fold", 1, lambda s: (s or "").lower(), deterministic=True)
         self._conn.executescript(SCHEMA)
         # Databases made by older versions are missing the newer columns.
         have = {r["name"] for r in self._conn.execute("PRAGMA table_info(files)")}
@@ -126,6 +129,30 @@ class Store:
             " WHERE message_id = NEW.message_id; END")
         with self._tx() as c:
             self._ensure_folder_conn(c, ROOT)
+        # Only tagged files are in this index, so the Tags screens do not read every record.
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_files_tagged ON files(tags) WHERE tags IS NOT NULL")
+        self._open_search_index()
+
+    def _open_search_index(self) -> None:
+        """A trigram index over names, tags and notes, kept up to date by triggers."""
+        try:
+            fresh = not self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'files_fts'").fetchone()
+            add = "INSERT INTO files_fts(rowid, filename, tags, note) VALUES (new.message_id, new.filename, new.tags, new.note);"
+            drop = ("INSERT INTO files_fts(files_fts, rowid, filename, tags, note) "
+                    "VALUES ('delete', old.message_id, old.filename, old.tags, old.note);")
+            with self._tx() as c:
+                c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5("
+                          "filename, tags, note, content='files', content_rowid='message_id', tokenize='trigram')")
+                c.execute(f"CREATE TRIGGER IF NOT EXISTS files_fts_add AFTER INSERT ON files BEGIN {add} END")
+                c.execute(f"CREATE TRIGGER IF NOT EXISTS files_fts_drop AFTER DELETE ON files BEGIN {drop} END")
+                c.execute("CREATE TRIGGER IF NOT EXISTS files_fts_change AFTER UPDATE OF filename, tags, note"
+                          f" ON files BEGIN {drop} {add} END")
+                if fresh:
+                    c.execute("INSERT INTO files_fts(files_fts) VALUES ('rebuild')")
+            self._fts = True
+        except sqlite3.OperationalError:  # an SQLite built without FTS5 or the trigram tokenizer
+            self._fts = False
 
     # ------------------------------------------------------------------
     # plumbing
@@ -440,20 +467,24 @@ class Store:
         since: str | None = None,
     ) -> list[dict]:
         q = (query or "").strip().lower().lstrip("#")
-        results = []
-        for item in self.all_files():
-            haystack = " ".join((item["filename"], item.get("tags") or "", item.get("note") or ""))
-            if q not in haystack.lower():
-                continue
-            if folder is not None and not is_within(item["folder"], folder):
-                continue
-            if file_type is not None and item["type"] != file_type:
-                continue
-            if since is not None and (item["stored_at"] or "") < since:
-                continue
-            results.append(item)
-        results.sort(key=lambda x: x["stored_at"] or "", reverse=True)
-        return results
+        where, args = ["deleted_at IS NULL"], []
+        if q and self._fts and len(q) >= 3 and "\x00" not in q:
+            where.append("message_id IN (SELECT rowid FROM files_fts WHERE files_fts MATCH ?)")
+            args.append('"' + q.replace('"', '""') + '"')
+        elif q:  # one or two characters are too short for the trigram index
+            where.append("instr(fold(filename || ' ' || COALESCE(tags, '') || ' ' || COALESCE(note, '')), ?) > 0")
+            args.append(q)
+        if folder is not None:
+            path = normalize_path(folder)
+            where.append(_folder_prefix_clause())
+            args += [path, len(path) + 1, path + "/"]
+        if file_type is not None:
+            where.append("type = ?")
+            args.append(file_type)
+        if since is not None:
+            where.append("COALESCE(stored_at, '') >= ?")
+            args.append(since)
+        return self._select_files(" AND ".join(where), args, "COALESCE(stored_at, '') DESC, message_id ASC")
 
     def stored_between(self, start: str, end: str) -> list[dict]:
         """Live files stored in [start, end), newest first. Bounds are IST timestamps."""
@@ -532,6 +563,25 @@ class Store:
 
     def list_trash(self) -> list[dict]:
         return self._select_files("deleted_at IS NOT NULL", (), "deleted_at DESC, message_id DESC")
+
+    def expired_trash(self, older_than_days: int) -> list[int]:
+        """IDs of files that have been in Trash longer than this."""
+        cutoff = (datetime.now(IST) - timedelta(days=older_than_days)).isoformat(timespec="seconds")
+        rows = self._query("SELECT message_id FROM files WHERE deleted_at IS NOT NULL AND deleted_at < ?", (cutoff,))
+        return [r["message_id"] for r in rows]
+
+    def name_taken(self, folder: str, name: str, except_id: int) -> bool:
+        return bool(self._query(
+            "SELECT 1 FROM files WHERE folder = ? AND filename = ? AND message_id != ? AND deleted_at IS NULL",
+            (normalize_path(folder), name, int(except_id))))
+
+    def shared_content_ids(self) -> set[int]:
+        """Files whose Telegram content is stored more than once."""
+        rows = self._query(
+            "SELECT message_id FROM files WHERE deleted_at IS NULL AND file_unique_id IN ("
+            "SELECT file_unique_id FROM files WHERE deleted_at IS NULL AND file_unique_id != ''"
+            " GROUP BY file_unique_id HAVING COUNT(*) > 1)")
+        return {r["message_id"] for r in rows}
 
     def purge_trash(self, older_than_days: int = 30) -> list[int]:
         cutoff = (datetime.now(IST) - timedelta(days=older_than_days)).isoformat(timespec="seconds")
@@ -774,15 +824,16 @@ class Store:
 
     def tag_counts(self) -> list[tuple[str, int]]:
         counts: dict[str, int] = {}
-        for f in self.all_files():
-            for tag in (f.get("tags") or "").split(","):
+        for row in self._query("SELECT tags FROM files WHERE tags IS NOT NULL AND deleted_at IS NULL"):
+            for tag in row["tags"].split(","):
                 if tag:
                     counts[tag] = counts.get(tag, 0) + 1
         return sorted(counts.items())
 
     def files_with_tag(self, tag: str) -> list[dict]:
-        hits = [f for f in self.all_files() if tag in (f.get("tags") or "").split(",")]
-        return sorted(hits, key=lambda f: f["stored_at"] or "", reverse=True)
+        return self._select_files(
+            "tags IS NOT NULL AND deleted_at IS NULL AND instr(',' || tags || ',', ?) > 0",
+            (f",{tag},",), "COALESCE(stored_at, '') DESC, message_id ASC")
 
     def pins(self) -> list[str]:
         return [r["path"] for r in self._query("SELECT path FROM pins ORDER BY path")]

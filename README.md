@@ -104,6 +104,7 @@ The database and its backups live in `/data`.
 | `/disk` | Disk and archive report image |
 | `/backup` | Send a database snapshot to your DM |
 | `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
+| `/check` | List files missing from the archive group |
 | `/backfill` | Fill in thumbnails, durations and sizes that are missing, including the length of music and voice notes. Run it once after upgrading. |
 | `/joinme` | Single-use invite link to the archive group |
 | `/cancel` | Cancel the current prompt |
@@ -135,7 +136,7 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 ```
 - On startup, if the database cannot be opened, the newest valid snapshot is restored automatically.
 - `/restore` replaces the live database. The previous database is saved as `stormdrive-pre-restore-*.sqlite` in the backups folder first.
-- Menu state (current folder, selections) is kept in memory. It resets when the bot restarts. Your files and metadata do not.
+- Menu state (current folder, selections) is saved to `session.json` next to the database, so it survives a restart.
 
 ## Security
 
@@ -146,7 +147,7 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 ## Limitations
 
 - Thumbnails come from Telegram's own thumbnails, or are rendered from the file (a video frame, a song's cover art, a PDF's first page). The Bot API stops at 20 MB, so larger files get a rendered preview only when `API_ID` and `API_HASH` are set.
-- Mini App uploads are limited to 50 MB per file. Send larger files in the chat.
+- Mini App uploads are limited to 2000 MB per file when `API_ID` and `API_HASH` are set, and 50 MB otherwise. Large files need that much free disk space on the server while they upload, and the upload must finish within the one-hour sign-in.
 - The Mini App's Trash view lists the 500 most recently deleted files.
 - The Mini App signs you in for one hour. After that, reopen it from the bot.
 - Files without a thumbnail show a text placeholder card.

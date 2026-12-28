@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import asyncio
 from datetime import datetime, timedelta
 from aiohttp import web
@@ -15,7 +14,7 @@ from timeline import bounds_for
 from store import now_ist_iso
 
 from web.common import (
-    SEARCH_LIMIT,
+    max_upload,
     MAX_QUERY,
     SORTS,
     _file_json,
@@ -75,8 +74,8 @@ def register(app: web.Application, ctx: Context) -> None:
         now = now_ist_iso()
         records = await _db(store.search, q, folder=scope, since=since)
         if dup:  # same Telegram content stored more than once, anywhere in the drive
-            seen = Counter(r.get("file_unique_id") for r in await _db(store.all_files))
-            records = [r for r in records if r.get("file_unique_id") and seen[r["file_unique_id"]] > 1]
+            repeated = await _db(store.shared_content_ids)
+            records = [r for r in records if r["message_id"] in repeated]
         if fav:
             records = [r for r in records if r.get("favourite")]
         if shared:
@@ -85,8 +84,8 @@ def register(app: web.Application, ctx: Context) -> None:
         if low or high:  # a file of unknown size cannot match a size filter
             records = [r for r in records if r.get("file_size") is not None
                        and r["file_size"] >= low and (not high or r["file_size"] <= high)]
-        # filter first, then cap, so filtered results are not lost beyond the cap
-        matching = [f for f in map(_file_json, records) if _matches_filter(f["type"], chosen)][:SEARCH_LIMIT]
+        # every match is kept here; the page is cut further down
+        matching = [f for f in map(_file_json, records) if _matches_filter(f["type"], chosen)]
         folders = []
         if q and not offset and chosen == "all" and not (fav or shared or dup or days or low or high):
             for p in sorted(await _db(store.all_folder_paths)):
@@ -196,7 +195,7 @@ def register(app: web.Application, ctx: Context) -> None:
         return web.json_response({"folders": sorted(sizes, key=lambda f: -f["size"])[:10]})
 
     async def me(_request):  # the guard has already checked that this is the owner
-        return web.json_response({"owner": True})
+        return web.json_response({"owner": True, "max_upload": max_upload()})
 
     async def me_photo(_request):
         try:

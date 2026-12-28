@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 
-from config import OWNER_ID
-from telegram import InlineKeyboardMarkup, Update
+from config import DATA_DIR, OWNER_ID
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.error import BadRequest, RetryAfter
 
 log = logging.getLogger(__name__)
@@ -29,6 +31,68 @@ def fresh_state() -> dict:
 
 def st_for(uid: int) -> dict:
     return user_state.setdefault(uid, fresh_state())
+
+
+STATE_FILE = DATA_DIR / "session.json"
+_saved = ""
+
+
+def _packed(st: dict) -> dict:
+    out = dict(st)
+    out["selected"] = sorted(st.get("selected") or ())
+    # Screens reload each result by ID, so only the IDs need to be kept.
+    out["results"] = [{"message_id": r["message_id"]} for r in st.get("results") or []]
+    if st.get("rextra"):
+        out["rextra"] = [[[b.text, b.callback_data] for b in row] for row in st["rextra"]]
+    return out
+
+
+def _unpacked(data: dict) -> dict:
+    st = fresh_state()
+    st.update(data)
+    st["selected"] = set(data.get("selected") or ())
+    if data.get("rextra"):
+        st["rextra"] = [[InlineKeyboardButton(text, callback_data=cb) for text, cb in row]
+                        for row in data["rextra"]]
+    return st
+
+
+def save_state() -> None:
+    """Write the menu state to disk if it changed. A problem here never stops the bot."""
+    global _saved
+    try:
+        text = json.dumps({str(uid): _packed(st) for uid, st in user_state.items()})
+        if text == _saved:
+            return
+        part = STATE_FILE.with_suffix(".part")
+        part.write_text(text, encoding="utf-8")
+        os.replace(part, STATE_FILE)
+        _saved = text
+    except Exception:
+        log.warning("could not save the menu state", exc_info=True)
+
+
+def load_state() -> None:
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        user_state.update({int(uid): _unpacked(st) for uid, st in data.items()})
+    except FileNotFoundError:
+        return
+    except Exception:
+        log.warning("could not read the saved menu state", exc_info=True)
+
+
+def stop_state() -> None:
+    save_state()
+
+
+async def save_state_handler(update, context) -> None:
+    save_state()
+
+
+async def drop_prompt(update, context) -> None:
+    if update.effective_user and update.effective_user.id in user_state:
+        user_state[update.effective_user.id]["pending"] = None
 
 
 def owner_only(update: Update) -> bool:

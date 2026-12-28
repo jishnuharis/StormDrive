@@ -100,7 +100,7 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
             if await _trash_one(store, mid):
                 trashed.append(mid)
         st["undo"] = {"ids": trashed, "folders": []}
-        await query.answer(f"🗑 Moved {len(ids)} file(s) to Trash.")
+        await query.answer(f"🗑 Moved {len(trashed)} file(s) to Trash.")
     elif key == "tag":
         st.update(pending="bulk_tag", pending_data=ids)
         await send_prompt(ctx, query, chat_id, st, "🔖 Send tags to add, separated by commas.",
@@ -131,7 +131,7 @@ async def _act_here(ctx, query, chat_id, st) -> None:
         moved = await db(store.move_files, st["src_ids"], dest)
         await query.answer(f"🔀 Moved {moved} file(s).")
     elif mode == "copy":
-        copied = 0
+        copied = failed = 0
         for mid in st["src_ids"]:
             rec = await db(store.get_file, mid)
             if rec is None or rec.get("deleted_at"):
@@ -139,6 +139,7 @@ async def _act_here(ctx, query, chat_id, st) -> None:
             try:
                 new = await ctx.bot.copy_message(chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
             except Exception:
+                failed += 1
                 continue
             clone = dict(rec)
             clone.update(
@@ -148,7 +149,8 @@ async def _act_here(ctx, query, chat_id, st) -> None:
             )
             await db(store.add_file, clone)
             copied += 1
-        await query.answer(f"📋 Copied {copied} file(s).")
+        note = f" {failed} could not be copied." if failed else ""
+        await query.answer(f"📋 Copied {copied} file(s).{note}", show_alert=bool(failed))
     elif mode == "movefolder":
         try:
             _, new_full = await db(store.move_folder, st.get("src_folder"), dest)

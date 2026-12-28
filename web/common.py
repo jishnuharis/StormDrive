@@ -46,11 +46,18 @@ def stream_cookie(mid: int) -> str:
     return f"sd_play_{mid}"
 VIDEO_CACHE = DATA_DIR / "video-cache"
 VIDEO_CACHE_KEEP = 3
-SEARCH_LIMIT = 200
 MAX_QUERY = 200
 MAX_BATCH = 200
 MAX_BODY = 64 * 1024  # bytes
 MAX_UPLOAD = 50 * 1000 * 1000  # the Bot API's limit for files a bot sends
+LARGE_UPLOAD = 2000 * 1024 * 1024  # what a bot can send over MTProto
+
+
+def max_upload() -> int:
+    """The largest file the resumable upload accepts."""
+    return LARGE_UPLOAD if mtproto.enabled() else MAX_UPLOAD
+
+
 UPLOAD_FORM_ALLOWANCE = 1_000_000  # room for multipart headers around the file
 SHARE_HOURS = (1, 24, 168)
 SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type", "modified")

@@ -65,14 +65,14 @@ async def show_storage(ctx, query, chat_id: int, st: dict) -> None:
     await render(ctx, query, chat_id, text, kb)
 
 
-async def home(ctx, query, chat_id: int) -> None:
+async def home(ctx, query, chat_id: int, pin_page: int = 0) -> None:
     store: Store = ctx.bot_data["store"]
-    await render(ctx, query, chat_id, await db(views.home_text, store), views.main_menu(await db(store.pins)))
+    await render(ctx, query, chat_id, await db(views.home_text, store), views.main_menu(await db(store.pins), pin_page))
 
 
-async def show_timeline_menu(ctx, query, chat_id: int) -> None:
+async def show_timeline_menu(ctx, query, chat_id: int, page: int = 0) -> None:
     store: Store = ctx.bot_data["store"]
-    text, kb = await db(views.timeline_menu, store, datetime.now(IST))
+    text, kb = await db(views.timeline_menu, store, datetime.now(IST), page)
     await render(ctx, query, chat_id, text, kb)
 
 

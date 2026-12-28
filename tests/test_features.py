@@ -145,6 +145,7 @@ def test_uploads_queue_duplicates_and_keep_one_summary(bot_env):
     assert store.direct_file_count("Root") == 4
     tap("m:dupes")
     tap("dclean")
+    tap("dcleany")
     assert store.direct_file_count("Root") == 3
     tap("undo")
     assert store.direct_file_count("Root") == 4

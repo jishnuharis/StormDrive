@@ -52,6 +52,7 @@
 
   function fileCard(f, selectable = true) {
     const card = h("button", { className: "file" + (state.picked.has(f.id) ? " picked" : ""), "data-id": f.id });
+    if (state.selecting) card.setAttribute("aria-pressed", String(state.picked.has(f.id)));
     const thumb = h("div", { className: "thumb", "data-type": f.type }, icon(f.type, 24), durationBadge(f.duration));
     Object.assign(card.dataset, { size: f.size || "", at: Date.parse(f.stored_at) || "" });
     const tick = h("span", { className: "tick", text: "✓" });
@@ -278,12 +279,13 @@
   function toggleFolder(path, tile) {
     if (pickedFolders.has(path)) pickedFolders.delete(path); else pickedFolders.add(path);
     tile.classList.toggle("picked", pickedFolders.has(path));
+    tile.setAttribute("aria-pressed", String(pickedFolders.has(path)));
     $("folder-bar").hidden = !pickedFolders.size;
     $("folder-picked").textContent = `${pickedFolders.size} folder(s)`;
   }
   function clearFolders() {
     pickedFolders.clear();
-    document.querySelectorAll(".folder.picked").forEach((t) => t.classList.remove("picked"));
+    document.querySelectorAll(".folder[aria-pressed]").forEach((t) => { t.classList.remove("picked"); t.removeAttribute("aria-pressed"); });
     $("folder-bar").hidden = true;
   }
   async function actOnFolders(url, question) {

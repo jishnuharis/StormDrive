@@ -3,9 +3,9 @@
     try {
       const res = await api(`/api/file/${id}`);
       const f = await res.json();
-      const nameInput = h("input", { value: f.name, maxlength: "200" });
-      const tagInput = h("input", { value: f.tags.join(", "), placeholder: "tag, another tag" });
-      const noteInput = h("textarea", { placeholder: "Note" }, f.note);
+      const nameInput = h("input", { value: f.name, maxlength: "200", "aria-label": "File name" });
+      const tagInput = h("input", { value: f.tags.join(", "), placeholder: "tag, another tag", "aria-label": "Tags, separated by commas" });
+      const noteInput = h("textarea", { placeholder: "Note", "aria-label": "Note" }, f.note);
       noteInput.value = f.note;
       const favBtn = h("button", { text: f.favourite ? "★ Favourite" : "☆ Favourite" });
 
@@ -96,7 +96,9 @@
       if (seq !== viewSeq) return; // closed, or a newer picture was asked for
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       previewUrl = URL.createObjectURL(blob);
-      const img = h("img", { className: "preview", src: previewUrl, alt: "", draggable: "false" });
+      const name = document.querySelector(`.file[data-id="${id}"] .meta`)?.textContent || "Photo";
+      const img = h("img", { className: "preview", src: previewUrl, alt: name, draggable: "false",
+        tabindex: "0", role: "button", "aria-label": `Zoom ${name}`, "aria-pressed": "false" });
       const at = previewIds.indexOf(id);
       const prev = at < 0 ? undefined : previewIds[at - 1];
       const next = at < 0 ? undefined : previewIds[at + 1];
@@ -132,7 +134,22 @@
         if (swiped) return;
         pan = [0, 0];
         img.style.transform = "";
-        img.classList.toggle("zoom");
+        img.setAttribute("aria-pressed", String(img.classList.toggle("zoom")));
+      });
+      // Enter or Space zooms. While zoomed, the arrow keys move around the photo.
+      const moves = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+      img.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          swiped = false;
+          img.click();
+        } else if (img.classList.contains("zoom") && moves[e.key]) {
+          e.preventDefault();
+          e.stopPropagation(); // not the previous or next photo
+          const limit = (d, size) => Math.max(-size * 0.75, Math.min(size * 0.75, d));
+          pan = [limit(pan[0] + moves[e.key][0] * 40, img.offsetWidth), limit(pan[1] + moves[e.key][1] * 40, img.offsetHeight)];
+          img.style.transform = `translate(${pan[0]}px, ${pan[1]}px) scale(2.5)`;
+        }
       });
       const at2 = previewIds.indexOf(id);
       const bar = (glyph, label, to, run) => {

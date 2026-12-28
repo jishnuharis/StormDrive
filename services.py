@@ -7,7 +7,15 @@ dbthread.db, or asyncio.to_thread, from async code.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+
+from telegram.error import BadRequest, RetryAfter
+
+from dbthread import db
 from store import Store
+
+log = logging.getLogger(__name__)
 
 
 class ServiceError(Exception):
@@ -61,3 +69,47 @@ def revoke_file_share(store: Store, mid: int) -> None:
 
 def revoke_folder_share(store: Store, path: str) -> None:
     store.revoke_folder_share(path)
+
+
+async def _delete_message(bot, chat_id: int, mid: int) -> bool:
+    """True once the message is gone from the archive group."""
+    for _ in range(3):
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=mid)
+            return True
+        except RetryAfter as exc:
+            wait = exc.retry_after
+            await asyncio.sleep(getattr(wait, "total_seconds", lambda: wait)() + 1)
+        except BadRequest as exc:
+            if "message to delete not found" in str(exc).lower():
+                return True
+            break
+        except Exception:
+            break
+    log.warning("could not delete archive message %s", mid)
+    return False
+
+
+async def delete_forever(bot, chat_id: int, store: Store, ids: list[int]) -> tuple[list[int], list[int]]:
+    """Delete trashed files for good. Returns (deleted, kept).
+
+    A file whose message Telegram will not delete stays in Trash, so it is not lost track of.
+    """
+    deleted, kept = [], []
+    for mid in ids:
+        rec = await db(store.get_file, mid)
+        if rec is None or not rec.get("deleted_at"):
+            continue
+        if await _delete_message(bot, chat_id, mid):
+            await db(store.hard_delete_file, mid)
+            deleted.append(mid)
+        else:
+            kept.append(mid)
+    return deleted, kept
+
+
+def delete_report(deleted: int, kept: int) -> str:
+    text = f"🗑 Deleted {deleted} file(s) for good."
+    if kept:
+        text += f" {kept} could not be deleted from Telegram and stayed in Trash."
+    return text[:190]

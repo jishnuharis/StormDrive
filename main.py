@@ -9,13 +9,21 @@ import shutil
 from datetime import datetime
 
 from telegram import BotCommand, Update
-from telegram.ext import Application, ChatMemberHandler, CommandHandler, filters
+from telegram.ext import (
+    Application,
+    ChatMemberHandler,
+    CommandHandler,
+    MessageHandler,
+    TypeHandler,
+    filters,
+)
 
 import archive
 import miniapp
 from config import BACKUP_DIR, BOT_TOKEN, DB_FILE, IST, LEGACY_JSON, OWNER_ID
 from handlers import build_handlers, resume_uploads, stop_uploads
 from migrate import migrate_from_json
+from session import drop_prompt, load_state, save_state_handler, stop_state
 from store import Store
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -115,21 +123,31 @@ async def on_error(update, context) -> None:
             log.warning("could not report an error", exc_info=True)
 
 
+async def _on_stop(app) -> None:
+    await stop_uploads(app)
+    stop_state()
+
+
 def main() -> None:
     store = build_store()
+    load_state()
     app = (
         Application.builder()
         .token(BOT_TOKEN)
         .post_init(post_init)
-        .post_stop(stop_uploads)
+        .post_stop(_on_stop)
         .post_shutdown(miniapp.stop)
         .build()
     )
     app.bot_data["store"] = store
     app.add_error_handler(on_error)
+    # A new command abandons an open prompt, before the command itself runs.
+    app.add_handler(MessageHandler(filters.User(OWNER_ID) & filters.COMMAND, drop_prompt), group=-1)
     for handler in build_handlers():
         app.add_handler(handler)
-    owner = filters.User(OWNER_ID)
+    # Runs after every update, so the folder and selection survive a restart.
+    app.add_handler(TypeHandler(Update, save_state_handler), group=10)
+    owner = filters.User(OWNER_ID) & filters.UpdateType.MESSAGE
     app.add_handler(CommandHandler("backup", archive.backup_command, filters=owner))
     app.add_handler(CommandHandler("restore", archive.restore_command, filters=owner))
     app.add_handler(CommandHandler("joinme", archive.joinme_command, filters=owner))

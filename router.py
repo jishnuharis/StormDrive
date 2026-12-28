@@ -81,6 +81,7 @@ async def _route(update: Update, context: ContextTypes.DEFAULT_TYPE, query) -> N
         return
     uid = query.from_user.id
     st = st_for(uid)
+    st["pending"] = None  # any button press abandons the open prompt
     # Undo is offered only on the screen right after a delete.
     st["last_undo"], st["undo"] = st.get("undo"), None
     handler = _ROUTES.get(data.split(":", 1)[0])
@@ -290,6 +291,17 @@ async def _cb_ren(context, query, chat_id, uid, st, data) -> None:
                  f"Send the new name for <b>{views.esc(rec['filename'])}</b>.",
                  InlineKeyboardMarkup([[B("❌ Cancel", callback_data=f"fi:{mid}")]]))
     return
+
+
+@_on("delq")
+async def _cb_delq(context, query, chat_id, uid, st, data) -> None:
+    store: Store = context.bot_data["store"]
+    mid = int(data[5:])
+    rec = await db(store.get_file, mid)
+    if rec is None or rec.get("deleted_at"):
+        return
+    await render(context, query, chat_id, f"🗑 Move <b>{views.esc(rec['filename'])}</b> to Trash?",
+                 views.confirm_markup(f"del:{mid}", "back"))
 
 
 @_on("del")
@@ -515,6 +527,15 @@ async def _cb_tg(context, query, chat_id, uid, st, data) -> None:
 @_on("dclean")
 async def _cb_dclean(context, query, chat_id, uid, st, data) -> None:
     store: Store = context.bot_data["store"]
+    count = sum(len(g) - 1 for g in await db(store.duplicate_groups))
+    await render(context, query, chat_id,
+                 f"🧹 Move {count} extra copy(ies) to Trash? One copy of each file is kept.",
+                 views.confirm_markup("dcleany", "m:dupes"))
+
+
+@_on("dcleany")
+async def _cb_dcleany(context, query, chat_id, uid, st, data) -> None:
+    store: Store = context.bot_data["store"]
     extras = [f["message_id"] for g in await db(store.duplicate_groups) for f in g[1:]]
     for mid in extras:
         await _trash_one(store, mid)
@@ -558,12 +579,8 @@ async def _cb_trdy(context, query, chat_id, uid, st, data) -> None:
     rec = await db(store.get_file, mid)
     if not rec or not rec.get("deleted_at"):
         return
-    await db(store.hard_delete_file, mid)
-    try:
-        await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
-    except Exception:
-        pass
-    await query.answer("🗑 Deleted for good.")
+    _, kept = await services.delete_forever(context.bot, ARCHIVE_CHAT_ID, store, [mid])
+    await query.answer(services.delete_report(1 - len(kept), len(kept)), show_alert=bool(kept))
     await show_trash(context, query, chat_id, st)
     return
 
@@ -580,13 +597,9 @@ async def _cb_trempty(context, query, chat_id, uid, st, data) -> None:
 @_on("trempty_yes")
 async def _cb_trempty_yes(context, query, chat_id, uid, st, data) -> None:
     store: Store = context.bot_data["store"]
-    ids = await db(store.purge_trash, -1)  # everything, including this very second
-    for mid in ids:
-        try:
-            await context.bot.delete_message(ARCHIVE_CHAT_ID, mid)
-        except Exception:
-            pass
-    await query.answer(f"🗑 Deleted {len(ids)} file(s) for good.")
+    ids = [r["message_id"] for r in await db(store.list_trash)]
+    deleted, kept = await services.delete_forever(context.bot, ARCHIVE_CHAT_ID, store, ids)
+    await query.answer(services.delete_report(len(deleted), len(kept)), show_alert=bool(kept))
     await show_trash(context, query, chat_id, st)
     return
 
@@ -656,6 +669,21 @@ async def _cb_scup(context, query, chat_id, uid, st, data) -> None:
     return
 
 
+@_on("pp")
+async def _cb_pp(context, query, chat_id, uid, st, data) -> None:
+    await home(context, query, chat_id, int(data[3:]))
+
+
+@_on("tgp")
+async def _cb_tgp(context, query, chat_id, uid, st, data) -> None:
+    await _show_tags(context, query, chat_id, st, int(data[4:]))
+
+
+@_on("tlm")
+async def _cb_tlm(context, query, chat_id, uid, st, data) -> None:
+    await show_timeline_menu(context, query, chat_id, int(data[4:]))
+
+
 @_on("tl")
 async def _cb_tl(context, query, chat_id, uid, st, data) -> None:
     await show_timeline(context, query, chat_id, st, data[3:])
@@ -665,6 +693,19 @@ async def _cb_tl(context, query, chat_id, uid, st, data) -> None:
 @_on("bd")
 async def _cb_bd(context, query, chat_id, uid, st, data) -> None:
     return
+
+
+async def _show_tags(ctx, query, chat_id, st, page: int) -> None:
+    store: Store = ctx.bot_data["store"]
+    counts = await db(store.tag_counts)
+    st["tags"] = [t for t, _ in counts]
+    chunk, page, total = views.paginate(counts, page, 40)
+    rows = [[B(f"🔖 {t} ({n})"[:60], callback_data=f"tg:{page * 40 + i}")] for i, (t, n) in enumerate(chunk)]
+    nav = views.nav_row(page, total, prefix="tgp")
+    if nav:
+        rows.append(nav)
+    text = "🔖 <b>Tags</b>\n" + ("Choose a tag." if counts else "No tags yet. Open a file and tap Tags.")
+    await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows + views.back_menu_rows()))
 
 
 async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
@@ -702,11 +743,7 @@ async def _main_entry(ctx, query, chat_id, uid, st, key) -> None:
         st.update(storage="Root")
         await show_storage(ctx, query, chat_id, st)
     elif key == "tags":
-        counts = await db(store.tag_counts)
-        st["tags"] = [t for t, _ in counts][:40]
-        rows = [[B(f"🔖 {t} ({n})"[:60], callback_data=f"tg:{i}")] for i, (t, n) in enumerate(counts[:40])]
-        text = "🔖 <b>Tags</b>\n" + ("Choose a tag." if counts else "No tags yet. Open a file and tap Tags.")
-        await render(ctx, query, chat_id, text, InlineKeyboardMarkup(rows + views.back_menu_rows()))
+        await _show_tags(ctx, query, chat_id, st, 0)
     elif key == "dupes":
         groups = await db(store.duplicate_groups)
         extras = sum(len(g) - 1 for g in groups)

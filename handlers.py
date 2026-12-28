@@ -47,18 +47,21 @@ def build_handlers():
         filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO
         | filters.VOICE | filters.Sticker.ALL
     ) & ~filters.COMMAND
+    new_only = filters.UpdateType.MESSAGE  # an edited message is not a new request
+    # Files and text are taken from the private chat only, never from posts in the archive group.
+    private = new_only & filters.ChatType.PRIVATE
     return [
-        CommandHandler("start", start_command),
-        CommandHandler("menu", menu_command),
-        CommandHandler("cancel", cancel_command),
-        CommandHandler("help", help_command),
-        CommandHandler("recent", recent_command),
-        CommandHandler("stats", stats_command),
-        CommandHandler("search", search_command),
-        CommandHandler("trash", trash_command),
-        CommandHandler("disk", disk_command),
+        CommandHandler("start", start_command, filters=new_only),
+        CommandHandler("menu", menu_command, filters=new_only),
+        CommandHandler("cancel", cancel_command, filters=new_only),
+        CommandHandler("help", help_command, filters=new_only),
+        CommandHandler("recent", recent_command, filters=new_only),
+        CommandHandler("stats", stats_command, filters=new_only),
+        CommandHandler("search", search_command, filters=new_only),
+        CommandHandler("trash", trash_command, filters=new_only),
+        CommandHandler("disk", disk_command, filters=new_only),
         CallbackQueryHandler(on_callback),
         InlineQueryHandler(on_inline),
-        MessageHandler(stormfilter, on_media),
-        MessageHandler(filters.TEXT & ~filters.COMMAND, on_text),
+        MessageHandler(stormfilter & private, on_media),
+        MessageHandler(filters.TEXT & ~filters.COMMAND & private, on_text),
     ]
