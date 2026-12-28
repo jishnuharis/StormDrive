@@ -12,8 +12,8 @@ from paths import child_path, parent_path
 from store import now_ist_iso
 
 from web.common import (
-    FOLDER_COLORS,
     FOLDER_ICONS,
+    valid_folder_color,
     _bad,
     _clean_name,
     _safe_path,
@@ -39,7 +39,7 @@ def register(app: web.Application, ctx: Context) -> None:
         await _db(store.create_folder, path)
         color = body.get("color") if body else None
         icon_name = body.get("icon") if body else None
-        if color in FOLDER_COLORS and icon_name in FOLDER_ICONS:
+        if valid_folder_color(color) and icon_name in FOLDER_ICONS:
             await _db(store.set_folder_style, path, color, icon_name)
         return web.json_response({"path": path})
 
@@ -49,7 +49,7 @@ def register(app: web.Application, ctx: Context) -> None:
         if path is None or path == "Root" or not await _db(store.folder_exists, path):
             return _bad("That folder no longer exists.", 404)
         color, icon_name = body.get("color"), body.get("icon")
-        if color not in FOLDER_COLORS or icon_name not in FOLDER_ICONS:
+        if not valid_folder_color(color) or icon_name not in FOLDER_ICONS:
             return _bad("Unknown colour or icon.")
         await _db(store.set_folder_style, path, color, icon_name)
         return web.json_response({"path": path})

@@ -64,7 +64,23 @@ SORTS = ("newest", "oldest", "alpha", "size", "smallest", "type", "modified")
 FILTERS = ("all", "photo", "video", "document", "audio", "other")
 # Folder colours and icons offered when a folder is created; anything else is refused.
 FOLDER_COLORS = ("red", "purple", "blue", "yellow", "orange", "green")
-FOLDER_ICONS = ("folder", "star", "photo", "audio", "document", "video")
+FOLDER_ICONS = (
+    "folder", "star", "photo", "audio", "document", "video", "heart", "bookmark",
+    "flag", "tag", "lock", "key", "shield", "bell", "briefcase", "book",
+    "graduation", "pencil", "clipboard", "calculator", "calendar", "clock", "mail", "chat",
+    "phone", "camera", "music", "headphones", "mic", "film", "tv", "gamepad",
+    "palette", "brush", "code", "terminal", "database", "cpu", "laptop", "globe",
+    "map", "location", "plane", "car", "bike", "cart", "bag", "wallet",
+    "money", "gift", "trophy", "medical", "fitness", "food", "coffee", "leaf",
+    "tree", "sun", "moon", "bolt", "bulb", "rocket", "tools", "archive",
+)
+
+
+def valid_folder_color(color) -> bool:
+    """A preset name, or a custom "#rrggbb" colour."""
+    if not isinstance(color, str):
+        return False
+    return color in FOLDER_COLORS or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is not None
 PAGE_SIZE = 60
 PAGE_MAX = 200
 TYPE_GROUPS = {

@@ -63,17 +63,8 @@
     const path = state.path;
     const newInput = h("input", { placeholder: "New folder name", maxlength: "200", "aria-label": "New folder name" });
     let color = "blue", iconName = "folder";
-    const colorDots = h("div", { className: "picks colors" });
-    const iconRow = h("div", { className: "picks icons" });
-    const paintPicks = () => {
-      colorDots.replaceChildren(...FOLDER_COLORS.map((c) => h("button", {
-        className: "dot tone-" + c, "aria-label": c + " colour", "aria-pressed": String(c === color),
-        on: { click: () => { color = c; paintPicks(); } } })));
-      iconRow.replaceChildren(...FOLDER_ICONS.map((n) => h("button", {
-        className: "pick", "aria-label": n, "aria-pressed": String(n === iconName),
-        on: { click: () => { iconName = n; paintPicks(); } } }, icon(n, 22))));
-    };
-    paintPicks();
+    const colorDots = colorPicker(color, (c) => { color = c; });
+    const iconRow = iconPicker(iconName, (n) => { iconName = n; });
     const children = [
       h("div", { className: "sheet-head" }, icon("folder", 28), h("b", { text: "New folder" }),
         h("small", { text: "Choose a name, a colour and an icon" })),

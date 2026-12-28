@@ -207,7 +207,24 @@
 
   const tabTitle = (tab) => (tab === "more" ? "Settings" : tab[0].toUpperCase() + tab.slice(1));
 
+  // Each page keeps its own scroll height (Recent and Saved: one per sub-view).
+  const scrollAt = new Map();
+  let shownKey = null, settled = false;  // settled: the page named by shownKey is on screen
+  const viewKey = (tab) => (tab === "recent" ? `recent:${recentView}` : tab === "saved" ? `saved:${savedView}` : tab);
+  function leavePage(key) {
+    if (key === shownKey) return;
+    if (settled) scrollAt.set(shownKey, window.scrollY);
+    shownKey = key;
+    settled = false;
+  }
+  function arrivePage() {
+    if (settled) return;  // a reload of the same page stays where it is
+    window.scrollTo({ top: scrollAt.get(shownKey) || 0, behavior: "instant" });
+    settled = true;
+  }
+
   async function showTab(tab) {
+    leavePage(viewKey(tab));
     if (tab !== state.tab) { endSelecting(); refreshCards(); }
     state.tab = tab;
     const title = tabTitle(tab);
@@ -223,9 +240,12 @@
       else b.removeAttribute("aria-current");
     });
     syncBack();
-    if (files) return;
+    if (files) return arrivePage();
     const view = $("view");
-    if (tab === "more") return view.replaceChildren(pageTitle(), ...moreView());
+    if (tab === "more") {
+      view.replaceChildren(pageTitle(), ...moreView());
+      return arrivePage();
+    }
     if (!view.children.length) view.replaceChildren(...[1, 2, 3, 4].map(() => h("div", { className: "skeleton" })));
     try {
       const data = await (await api("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""))).json();
@@ -285,6 +305,7 @@
       }
       view.replaceChildren(...out);
       if (tab !== "home") view.prepend(pageTitle(), listTools(view));
+      arrivePage();
     } catch (e) {
       const offline = !navigator.onLine || /fetch|network/i.test(e.message || "");
       view.replaceChildren(offline

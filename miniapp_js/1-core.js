@@ -81,11 +81,19 @@
     return h("span", { className: "ico" }, box);
   }
   const FOLDER_COLORS = ["red", "purple", "blue", "yellow", "orange", "green"];
-  const FOLDER_ICONS = ["folder", "star", "photo", "audio", "document", "video"];
   function folderTile(name, detail, open, style = {}) {
-    return h("button", { className: "folder" + (style.color ? " tone-" + style.color : ""), on: { click: open } },
+    const tile = h("button", { className: "folder", on: { click: open } },
       icon(style.icon || "folder"), h("span", { text: name }), h("small", { text: detail }),
       style.pinned ? h("span", { className: "badge", title: "Pinned" }, icon("pin", 14)) : "");
+    paintTone(tile, style.color);
+    return tile;
+  }
+  // A preset colour is a class. A custom "#rrggbb" sets --tone through the CSSOM, which the CSP allows.
+  function paintTone(node, color) {
+    if (!color) return;
+    const custom = color.startsWith("#");
+    node.classList.add("tone-" + (custom ? "custom" : color));
+    if (custom) node.style.setProperty("--tone", color);
   }
   // A ring showing what the stored bytes are made of. There is no quota, so no "percent full".
   const RING = 2 * Math.PI * 40;

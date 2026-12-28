@@ -350,7 +350,7 @@ select.opt{padding-right:1.75rem}
 /* folder colours and icons, and the Files toolbar */
 .tone-red{--tone:#f87171}.tone-purple{--tone:#a78bfa}.tone-blue{--tone:#60a5fa}
 .tone-yellow{--tone:#facc15}.tone-orange{--tone:#fb923c}.tone-green{--tone:#4ade80}
-.folder.tone-red .ico,.folder.tone-purple .ico,.folder.tone-blue .ico,.folder.tone-yellow .ico,.folder.tone-orange .ico,.folder.tone-green .ico{color:var(--tone)}
+.folder.tone-red .ico,.folder.tone-purple .ico,.folder.tone-blue .ico,.folder.tone-yellow .ico,.folder.tone-orange .ico,.folder.tone-green .ico,.folder.tone-custom .ico{color:var(--tone)}
 .picks{display:flex;flex-wrap:wrap;gap:.625rem;justify-content:center;margin:.375rem 0}
 .picks.colors .dot{width:2.125rem;height:2.125rem;min-height:2.125rem;padding:0;border:2px solid transparent;border-radius:50%;background:var(--tone)}
 .tone-red{--tone:#f87171}.tone-purple{--tone:#a78bfa}.tone-blue{--tone:#60a5fa}
@@ -490,3 +490,14 @@ body.selecting:has(#files-main:not([hidden])) .dock>.bar{display:none}
 #paste-dock>.paste-fab{width:3.25rem;height:3.25rem;background:var(--accent);color:var(--ink)}
 body:has(#files-main[hidden]) #paste-dock,body.selecting #paste-dock{display:none}
 .drop.menu>.drop-title{font-weight:700;border-bottom:1px solid var(--line)}
+
+/* custom folder colour swatch and the extra icons drop-down */
+.picks.colors input.dot.custom{width:2.125rem;height:2.125rem;min-height:2.125rem;flex:none;padding:0;border:2px dashed var(--hint);border-radius:50%;overflow:hidden;background:conic-gradient(#f87171,#facc15,#4ade80,#60a5fa,#a78bfa,#f87171);cursor:pointer;-webkit-appearance:none;appearance:none}
+.dot.custom::-webkit-color-swatch-wrapper{padding:0}
+.dot.custom::-webkit-color-swatch{border:0;opacity:0}
+.dot.custom::-moz-color-swatch{border:0;opacity:0}
+.dot.custom[data-on]::-webkit-color-swatch{opacity:1}
+.dot.custom[data-on]::-moz-color-swatch{opacity:1}
+.picks.colors input.dot.custom[data-on]{box-shadow:0 0 0 2px var(--card),0 0 0 .25rem var(--fg)}
+.more-icons summary{cursor:pointer;padding:.625rem 0;text-align:center;font-weight:600;color:var(--accent-text)}
+.more-icons .picks{max-height:13rem;overflow-y:auto;padding:2px}

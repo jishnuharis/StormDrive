@@ -292,7 +292,7 @@ class Store:
                     (remap(row["path"]), row["created_at"]),
                 )
             self._ensure_folder_conn(c, new_path)
-            for table in ("pins", "recent_folders", "folder_shares"):
+            for table in ("pins", "recent_folders", "folder_shares", "folder_style"):
                 for row in c.execute(
                     f"SELECT path FROM {table} WHERE {_folder_prefix_clause('path')}",
                     (old_path, len(old_path) + 1, old_path + "/"),

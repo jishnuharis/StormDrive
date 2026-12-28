@@ -147,6 +147,7 @@
   let listSeq = 0;      // newest list request wins
   let loadingMore = 0;
 
+  let shownFolder = null;
   async function loadFolder(path) {
     const seq = ++listSeq;
     if (state.path !== path || state.mode !== "folder") endSelecting();
@@ -161,12 +162,16 @@
       const res = await api(`/api/folder?path=${encodeURIComponent(path)}&${listParams(0)}`);
       const data = await res.json();
       if (seq !== listSeq) return;
+      const moved = shownFolder !== null && shownFolder !== path;
+      shownFolder = path;
       renderCrumb();
       renderFolders(data.folders);
       $("files-title").textContent = `${data.total} file(s)`;
       state.hasMore = data.has_more;
       state.offset = data.files.length;
       renderFiles(data.files, true);
+      // A different folder starts at its top. If Files is not on screen, forget its old height.
+      if (moved) { if (state.tab === "files") window.scrollTo({ top: 0, behavior: "instant" }); else scrollAt.delete("files"); }
       setStatus(data.folders.length || data.files.length ? "" : "Nothing here yet.");
     } catch (e) { if (seq === listSeq) { setStatus(""); toast(e.message || "Could not load.", "Try again", reload); } }
   }

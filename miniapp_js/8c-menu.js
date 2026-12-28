@@ -51,13 +51,11 @@
   function styleFolder(path, kind) {
     const tile = document.querySelector(`#folders .folder[data-path="${CSS.escape(path)}"]`);
     const now = { color: tile.dataset.color || "blue", icon: tile.dataset.icon || "folder" };
-    const choices = (kind === "color" ? FOLDER_COLORS : FOLDER_ICONS).map((v) => h("button", {
-      className: kind === "color" ? "dot tone-" + v : "pick", "aria-label": v, "aria-pressed": String(v === now[kind]),
-      on: { click: async () => {
-        try { await postJson("/api/folder/style", { path, ...now, [kind]: v }); closeSheet(); done(); reload(); } catch (e) { showError(e); }
-      } } }, kind === "icon" ? icon(v, 22) : ""));
+    const save = async (value) => {
+      try { await postJson("/api/folder/style", { path, ...now, [kind]: value }); closeSheet(); done(); reload(); } catch (e) { showError(e); }
+    };
     openSheet(kind === "color" ? "Folder colour" : "Folder icon",
-      [h("div", { className: `picks ${kind === "color" ? "colors" : "icons"}` }, ...choices)]);
+      [(kind === "color" ? colorPicker : iconPicker)(now[kind], save)]);
   }
 
   // A second page of the same box, with a way back to the first.
@@ -70,18 +68,21 @@
     const tile = h("div", { className: "tile" });
     const title = h("b", { text: "Untitled folder" });
     const where = h("small", { text: "In " + (parent === "Root" ? "My Drive" : parent.split("/").pop()) });
-    const colors = h("div", { className: "picks colors" }), icons = h("div", { className: "picks icons" });
+    const colors = colorPicker(style.color, (c) => { style.color = c; paint(); });
+    const icons = iconPicker(style.icon, (n) => { style.icon = n; paint(); });
     const create = h("button", { className: "primary", text: "Create folder" });
     const paint = () => {
       const name = input.value.trim();
-      tile.className = "tile tone-" + style.color;
+      tile.className = "tile";
+      tile.style.removeProperty("--tone");
+      tile.style.removeProperty("color");
+      paintTone(tile, style.color);
+      if (style.color.startsWith("#")) {  // keep the icon readable on any custom colour
+        tile.style.color = contrast(style.color, "#0b0d10") >= contrast(style.color, "#ffffff") ? "#0b0d10" : "#ffffff";
+      }
       tile.replaceChildren(icon(style.icon, 26));
       title.textContent = name || "Untitled folder";
       create.disabled = !name;
-      colors.replaceChildren(...FOLDER_COLORS.map((c) => h("button", { className: "dot tone-" + c, "aria-label": c + " colour",
-        "aria-pressed": String(c === style.color), on: { click: () => { style.color = c; paint(); } } })));
-      icons.replaceChildren(...FOLDER_ICONS.map((n) => h("button", { className: "pick", "aria-label": n,
-        "aria-pressed": String(n === style.icon), on: { click: () => { style.icon = n; paint(); } } }, icon(n, 22))));
     };
     const submit = async () => {
       if (!input.value.trim()) return;
