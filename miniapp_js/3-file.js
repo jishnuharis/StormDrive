@@ -47,7 +47,7 @@
       paintFav(f.favourite);
       const row = (label, value, ...body) => h("details", {},
         h("summary", {}, h("span", { text: label }), h("small", { text: value })), ...body);
-      const kind = h("select", { "aria-label": "Type" }, ...[...new Set(["photo", "video", "document", "audio", "other", f.type])].map((v) => h("option", { value: v, text: v })));
+      const kind = h("select", { "aria-label": "Type" }, ...[...new Set(["photo", "video", "document", "audio", "other", f.type])].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
       kind.value = f.type;
       kind.addEventListener("change", async () => {
         try { await postJson("/api/type", { id, type: kind.value }); reload(); openFilePanel(id); } catch (e) { showError(e); }

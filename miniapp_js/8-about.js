@@ -149,7 +149,7 @@
         flip("Haptics", "haptics", "on", "off", "on"),
         button("Reset preferences", () => {
           pref("accent", DEFAULT_ACCENT); pref("searches", "[]"); drawHistory();
-          [["theme", "system"], ["ext", "on"], ["sizes", "on"], ["speed", "1"], ["updest", "current"], ["retries", "3"], ["autoplay", "off"], ["imgbg", "default"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
+          [["theme", "dark"], ["ext", "on"], ["sizes", "on"], ["speed", "1"], ["updest", "current"], ["retries", "3"], ["autoplay", "off"], ["imgbg", "default"], ["view", "list"], ["sort", "newest"], ["start", "home"], ["thumbs", "on"], ["confirm", "on"], ["autonext", "on"], ["haptics", "on"], ["text", "default"], ["contrast", "default"], ["motion", "default"]]
             .forEach(([k, v]) => pref(k, v));
           applyPrefs(); applySort(); loadFolder(state.path); showTab("more");
         })], "menu"),

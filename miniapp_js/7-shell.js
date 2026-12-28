@@ -301,8 +301,8 @@
 
   function listTools(view) {
     const q = h("input", { type: "search", placeholder: "Search this list" });
-    const type = h("select", {}, ...["all", "photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v })));
-    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v })));
+    const type = h("select", {}, ...["all", "photo", "video", "document", "audio", "other"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
+    const sort = h("select", {}, ...["newest", "oldest", "name", "type", "modified", "largest", "smallest"].map((v) => h("option", { value: v, text: v[0].toUpperCase() + v.slice(1) })));
     const cardsNow = [...view.querySelectorAll(".file")];
     const name = (c) => c.querySelector(".meta").textContent.toLowerCase();
     const apply = () => cardsNow.forEach((c) => {

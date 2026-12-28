@@ -405,3 +405,7 @@ body.guest :is(#tabs,.dock,#upload-btn,#queue-chip,header,#files-main,#view,#scr
 [data-ext="off"] .file .ext,[data-sizes="off"] .file .size{display:none}
 [data-imgbg="light"] img.preview{background:#fff}
 [data-imgbg="checker"] img.preview{background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/20px 20px}
+#view>input[type=search]{display:block;width:100%}
+#view>.row>input[type=search]{flex-basis:100%}
+#view>.row>select{flex:1}
+body:has(#bar:not([hidden])) #upload-btn{display:none}
