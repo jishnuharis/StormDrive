@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import re
 import secrets
 from pathlib import Path
 from urllib.parse import quote
 from aiohttp import web
 import mtproto
 
+from config import DATA_DIR
 from web.common import (
     log,
     BOT_DOWNLOAD_LIMIT,
@@ -19,19 +21,30 @@ from web.common import (
     VIDEO_CACHE,
     _bad,
     _matches_filter,
-    make_stream_token,
-    check_stream_token,
     _cache_file,
     _trim_cache,
     parse_range,
     SECURITY_HEADERS,
 )
 from web.context import Context
+from web.grants import DOWNLOAD_TTL, Grants
+
+# Link previewers must not use up a one-time code.
+PREVIEWERS = re.compile(r"TelegramBot|Googlebot|bingbot|Twitterbot|Slackbot|Discordbot|"
+                        r"facebookexternalhit|WhatsApp|SkypeUriPreview|crawler|spider", re.I)
+USED_LINK = "This download link was already used, expired or cancelled. Tap Download again."
+
+
+def _playable(rec: dict) -> bool:
+    return _matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")
 
 
 def register(app: web.Application, ctx: Context) -> None:
     bot = ctx.bot
-    bot_token = ctx.bot_token
+    grants = Grants(DATA_DIR / "grants.db")
+    active: set = set()  # connections that are sending a file right now
+    cancelled = 0  # goes up each time everything is cancelled
+    alerts: set[asyncio.Task] = set()
 
     async def _fetch_to_cache(rec: dict, path: Path) -> bool:
         """Download a small video from the Bot API into the cache. False if that fails."""
@@ -79,7 +92,51 @@ def register(app: web.Application, ctx: Context) -> None:
         tg_file = await bot.get_file(file_id)
         return bytes(await tg_file.download_as_bytearray())
 
-    async def _stream_direct(request, rec: dict, headers: dict) -> web.StreamResponse:
+    async def _send(request, headers: dict, size: int, etag: str, chunks, epoch: int) -> web.StreamResponse:
+        """Send a file, or one byte range of it, so that cancelling can cut it off."""
+        headers = {**headers, "ETag": etag}
+        wanted = None
+        if request.headers.get("If-Range", etag) == etag:
+            try:
+                wanted = parse_range(request.headers.get("Range"), size)
+            except ValueError:
+                return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
+        start, end = wanted or (0, size - 1)
+        response = web.StreamResponse(status=206 if wanted else 200, headers=headers)
+        response.content_length = end - start + 1
+        if wanted:
+            response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        transport = request.transport
+        active.add(transport)
+        try:
+            await response.prepare(request)
+            # Cancelled while the file was still being fetched: send nothing.
+            if epoch != cancelled:
+                transport.abort()
+            elif request.method != "HEAD":
+                async for chunk in chunks(start, end):
+                    await response.write(chunk)
+                await response.write_eof()
+        except ConnectionError:
+            pass  # the player moved on, was closed, or the transfer was cancelled
+        finally:
+            active.discard(transport)
+        return response
+
+    async def _read_file(path: Path, start: int, end: int):
+        with path.open("rb") as handle:
+            handle.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = await asyncio.to_thread(handle.read, min(left, 256 * 1024))
+                if not chunk:
+                    return
+                left -= len(chunk)
+                yield chunk
+
+    async def _stream_direct(request, rec: dict, headers: dict, epoch: int) -> web.StreamResponse:
         """Serve a file too large to cache, reading just the requested range from Telegram."""
         mid = rec["message_id"]
         try:
@@ -89,25 +146,8 @@ def register(app: web.Application, ctx: Context) -> None:
             return _bad("Could not load the file. Try again.", 502)
         if not size:
             return _bad("That file is no longer in the archive.", 404)
-        try:
-            wanted = parse_range(request.headers.get("Range"), size)
-        except ValueError:
-            return web.Response(status=416, headers={"Content-Range": f"bytes */{size}"})
-        start, end = wanted or (0, size - 1)
-        response = web.StreamResponse(status=206 if wanted else 200, headers=headers)
-        response.content_length = end - start + 1
-        if wanted:
-            response.headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-        for name, value in SECURITY_HEADERS.items():
-            response.headers.setdefault(name, value)
-        await response.prepare(request)
-        try:
-            async for chunk in mtproto.iter_bytes(mid, start, end):
-                await response.write(chunk)
-            await response.write_eof()
-        except ConnectionError:
-            pass  # the player moved on or was closed
-        return response
+        return await _send(request, headers, size, f'"{mid}-{size}"',
+                           lambda start, end: mtproto.iter_bytes(mid, start, end), epoch)
 
     async def preview(request):
         rec = await ctx.live_file(int(request.match_info["id"]))
@@ -125,35 +165,90 @@ def register(app: web.Application, ctx: Context) -> None:
             return _bad("Could not load the preview. Try again.", 502)
         return web.Response(body=data, content_type=mime, headers={"Cache-Control": "private, max-age=600"})
 
+    async def _alert(rec: dict) -> None:
+        try:
+            await bot.send_message(
+                chat_id=ctx.owner_id,
+                text=f"⚠️ A download link was opened for: {rec['filename']}\n"
+                     "Not you? Open StormDrive > Settings > Cancel all downloads.")
+        except Exception:
+            log.warning("could not send the download alert", exc_info=True)
+
     async def stream_token(request):
         body = await ctx.json(request)
         mid = body.get("id") if body else None
         rec = await ctx.live_file(mid) if isinstance(mid, int) and not isinstance(mid, bool) else None
-        if rec is None or (not body.get("download") and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
+        if rec is None:
+            return _bad("That file no longer exists.", 404)
+        if body.get("download"):
+            size = rec.get("file_size")
+            if not size or (size > PLAY_LIMIT and not mtproto.enabled()):
+                return _bad("This file is too large to download here. Open it in the chat.", 413)
+            return web.json_response({"url": f"/download/{mid}?code={grants.new_code(mid)}"})
+        if not (_playable(rec) or rec["filename"].lower().endswith(".pdf")):
             return _bad("That video no longer exists.", 404)
-        # The token travels in an HttpOnly cookie scoped to this file, not in the URL,
-        # so it stays out of logs, referrers and history.
-        token = make_stream_token(mid, bot_token)
-        reply = web.json_response({"url": f"/stream/{mid}" + ("?dl=1" if body.get("download") else "")})
-        reply.set_cookie(stream_cookie(mid), token, max_age=STREAM_TTL, path=f"/stream/{mid}",
+        reply = web.json_response({"url": f"/stream/{mid}"})
+        reply.set_cookie(stream_cookie(mid), grants.view(mid), max_age=STREAM_TTL, path=f"/stream/{mid}",
                          secure=True, httponly=True, samesite="Strict")
         return reply
 
+    async def download(request):
+        mid = int(request.match_info["id"])
+        agent = request.headers.get("User-Agent", "")
+        name = f"sd_dl_{mid}"
+        epoch = cancelled
+        code = request.query.get("code")
+        if code is None:
+            if not grants.check(mid, "download", request.cookies.get(name, ""), agent):
+                return _bad(USED_LINK, 403)
+            rec = await ctx.live_file(mid)
+            if rec is None:
+                return _bad("That file no longer exists.", 404)
+            return await _serve(request, rec, True, epoch)
+        if PREVIEWERS.search(agent):
+            return _bad(USED_LINK, 403)
+        token = grants.redeem(mid, code, agent)
+        if token is None:
+            return _bad(USED_LINK, 403)
+        rec = await ctx.live_file(mid)
+        if rec is None:
+            return _bad("That file no longer exists.", 404)
+        task = asyncio.create_task(_alert(rec))
+        alerts.add(task)
+        task.add_done_callback(alerts.discard)
+        # Lax, not Strict: the link is opened from Telegram, which counts as another site.
+        reply = web.Response(status=303, headers={"Location": f"/download/{mid}"})
+        reply.set_cookie(name, token, max_age=DOWNLOAD_TTL, path=f"/download/{mid}",
+                         secure=True, httponly=True, samesite="Lax")
+        return reply
+
+    async def cancel_downloads(_request):
+        nonlocal cancelled
+        cancelled += 1
+        grants.cancel_all()
+        for transport in list(active):
+            transport.abort()  # cuts off transfers already running
+        return web.json_response({"ok": True})
+
     async def stream(request):
         mid = int(request.match_info["id"])
-        if not check_stream_token(mid, request.cookies.get(stream_cookie(mid), ""), bot_token):
+        epoch = cancelled
+        if not grants.check(mid, "view", request.cookies.get(stream_cookie(mid), "")):
             return _bad("This play link has expired. Tap Play again.", 403)
         rec = await ctx.live_file(mid)
-        download = request.query.get("dl") == "1"
-        if rec is None or (not download and not (_matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio"))):
+        if rec is None or not (_playable(rec) or rec["filename"].lower().endswith(".pdf")):
             return _bad("That video no longer exists.", 404)
+        return await _serve(request, rec, False, epoch)
+
+    async def _serve(request, rec: dict, download: bool, epoch: int) -> web.StreamResponse:
+        mid = rec["message_id"]
         size = rec.get("file_size")
         if not size:
             return _bad("This video cannot be played here.", 404)
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
         path = _cache_file(mid)
         headers["Content-Type"] = mimetypes.guess_type(rec["filename"])[0] or "application/octet-stream"
-        if download:
+        if download or headers["Content-Type"] == "application/pdf":
             # Only PDFs open in place. Anything else (HTML, SVG) must never render on this origin.
             how = "inline" if headers["Content-Type"] == "application/pdf" else "attachment"
             headers["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(rec['filename'])}"
@@ -163,14 +258,18 @@ def register(app: web.Application, ctx: Context) -> None:
             elif size <= PLAY_LIMIT and mtproto.enabled():
                 ok = await _fetch_via_mtproto(rec, path)
             elif mtproto.enabled():
-                return await _stream_direct(request, rec, headers)
+                return await _stream_direct(request, rec, headers, epoch)
             else:
                 return _bad("This video is too large to play here. Open it in the chat.", 413)
             if not ok:
                 return _bad("Could not load the video. Try again.", 502)
-        # FileResponse serves byte ranges, so seeking reads from the cached copy only.
-        return web.FileResponse(path, headers=headers)
+        # Ranges are read from the cached copy, so seeking does not go back to Telegram.
+        size = path.stat().st_size
+        return await _send(request, headers, size, f'"{mid}-{size}"',
+                           lambda start, end: _read_file(path, start, end), epoch)
 
     app.router.add_get("/api/preview/{id:\\d+}", preview)
     app.router.add_post("/api/stream-token", stream_token)
     app.router.add_get("/stream/{id:\\d+}", stream)
+    app.router.add_get("/download/{id:\\d+}", download, allow_head=False)
+    app.router.add_post("/api/downloads/cancel", cancel_downloads)

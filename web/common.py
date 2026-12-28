@@ -39,7 +39,7 @@ INIT_DATA_MAX_AGE = 60 * 60  # seconds: reopen the drive from the bot after an h
 LINK_HOURS = 1
 BOT_DOWNLOAD_LIMIT = 20 * 1024 * 1024  # the Bot API cannot send bots more than this
 PLAY_LIMIT = mtproto.WHOLE_LIMIT  # larger videos cannot be fetched whole, so they cannot play
-STREAM_TTL = 10 * 60  # seconds a play link stays valid
+STREAM_TTL = 2 * 60  # seconds a playback cookie stays valid; the app renews it
 
 
 def stream_cookie(mid: int) -> str:
@@ -192,24 +192,6 @@ def _page_args(query) -> tuple[int, int, str]:
         limit = PAGE_SIZE
     chosen = query.get("type", "all")
     return offset, limit, chosen if chosen in FILTERS else "all"
-
-
-def make_stream_token(mid: int, secret: str, now: float | None = None) -> str:
-    expires = int((time.time() if now is None else now) + STREAM_TTL)
-    sig = hmac.new(secret.encode(), f"{mid}:{expires}".encode(), hashlib.sha256).hexdigest()
-    return f"{expires}.{sig}"
-
-
-def check_stream_token(mid: int, token: str, secret: str, now: float | None = None) -> bool:
-    try:
-        expires_text, sig = token.split(".", 1)
-        expires = int(expires_text)
-    except (ValueError, AttributeError):
-        return False
-    if (time.time() if now is None else now) > expires:
-        return False
-    expected = hmac.new(secret.encode(), f"{mid}:{expires}".encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig)
 
 
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:

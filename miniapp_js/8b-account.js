@@ -27,6 +27,18 @@
     } catch (e) { showError(e); }
   }
 
+  async function cancelDownloads() {
+    try {
+      if (!await confirmBox("Cancel every download link and playback session? Anything playing may stop.")) return;
+      await postJson("/api/downloads/cancel", {});
+      playUrls.clear();
+      renewed.clear();
+      closeMini();
+      document.querySelectorAll("video, audio").forEach(killMedia);  // or they would renew themselves
+      setStatus("All downloads cancelled.");
+    } catch (e) { showError(e); }
+  }
+
   async function openDiagnostics() {
     const started = Date.now();
     let server = "Not reachable", links = "Unknown";
@@ -50,6 +62,7 @@
         choiceRow("Autoplay video", "autoplay", [["off", "Off"], ["on", "On"]], "off"),
         choiceRow("Image background", "imgbg", [["default", "Default"], ["light", "Light"], ["checker", "Checkerboard"]], "default")], "menu"),
       ...section("Sharing and diagnostics", [menuRow("link", "Revoke all links", revokeAll),
+        menuRow("lock", "Cancel all downloads", cancelDownloads),
         menuRow("info", "Check connection", openDiagnostics)], "menu"),
     ];
   }

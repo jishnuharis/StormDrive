@@ -100,8 +100,7 @@
   async function download(id) {
     try {
       const { url } = await postJson("/api/stream-token", { id, download: true });
-      const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
-      if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "Could not download. Open it in the chat.");
+      // No pre-check: opening the link uses it up. The server checks the file before issuing it.
       window.Telegram.WebApp.openLink(location.origin + url);
       remember(id);
     } catch (e) { showError(e); }
@@ -154,7 +153,7 @@
   async function showPdf(id, name) {
     try {
       setStatus("Opening PDF...");
-      const { url } = await postJson("/api/stream-token", { id, download: true });
+      const { url } = await postJson("/api/stream-token", { id });
       const res = await fetch(url);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Could not open this PDF.");
       const lib = await import("/pdf.min.mjs");

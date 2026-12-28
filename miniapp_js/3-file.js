@@ -89,7 +89,9 @@
   let viewStep = null;
   let mediaList = [];  // previewable files in the folder the viewer was opened from, in order
   const MEDIA_LABEL = { photo: "Photo", video: "Video", audio: "Audio", pdf: "PDF" };
-  const PLAY_TTL = 8 * 60 * 1000;  // a play link lasts 10 minutes on the server; reuse it for 8
+  const PLAY_TTL = 60 * 1000;      // a play link lasts 2 minutes on the server; reuse it for 1
+  const RENEW_MS = 45 * 1000;
+  const renewed = new Map();       // id -> when its play cookie was last issued
   const playUrls = new Map();      // id -> { promise, at } of a checked play link
   const previews = new Map();      // id -> promise of a preview's object URL
 
@@ -353,11 +355,23 @@
   }
 
   // Asks the server for a play link and checks it, once. Kept for a while, so a file that is opened again starts at once.
+  // Renews the cookie of every player that is still open, playing or paused.
+  function renewPlay(id) {
+    if (Date.now() - (renewed.get(id) || 0) < RENEW_MS) return;
+    renewed.set(id, Date.now());
+    postJson("/api/stream-token", { id }).catch(() => renewed.delete(id));
+  }
+  const renewOpenPlayers = () => document.querySelectorAll("video[data-id][src], audio[data-id][src]")
+    .forEach((m) => renewPlay(Number(m.dataset.id)));
+  setInterval(renewOpenPlayers, 15 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) renewOpenPlayers(); });
+
   function playableUrl(id) {
     const hit = playUrls.get(id);
     if (hit && Date.now() - hit.at < PLAY_TTL) return hit.promise;
     const promise = (async () => {
       const { url } = await postJson("/api/stream-token", { id });
+      renewed.set(id, Date.now());
       // Check the link first, so a too-large file shows its message instead of a blank player.
       const check = await fetch(url, { headers: { Range: "bytes=0-0" } });
       if (!check.ok) throw new Error((await check.json().catch(() => ({}))).error || "This file cannot be played here.");
@@ -391,6 +405,10 @@
       }, { once: true });
       media.addEventListener("timeupdate", () => { if (media.currentTime) pref(`at:${id}`, String(Math.floor(media.currentTime))); });
       media.dataset.name = name;
+      media.dataset.id = String(id);
+      // These fire while media plays, even when the phone slows the timer in the background.
+      ["play", "timeupdate", "seeking"].forEach((type) => media.addEventListener(type, () => renewPlay(id)));
+      media.addEventListener("playing", () => { retried = false; });
       const speed = h("select", { className: "opt", "aria-label": "Playback speed" },
         ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => h("option", { value: String(v), text: `${v}x` })));
       speed.value = pref("speed") || "1";
@@ -411,10 +429,14 @@
         if (!media.getAttribute("src")) return; // the player was closed
         if (retried) { note.textContent = "Cannot play this here. The format may not be supported; try Download."; return; }
         retried = true; // the link may have expired: get a new one and resume
-        const at = media.currentTime;
+        const at = media.currentTime, wasPlaying = !media.paused;
         try {
+          playUrls.delete(id);  // the saved link is the one that just failed
           media.src = await playableUrl(id);
-          media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
+          media.addEventListener("loadedmetadata", () => {
+            media.currentTime = at;
+            if (wasPlaying) media.play().catch(() => {});
+          }, { once: true });
         } catch (e) { note.textContent = e.message; }
       });
 

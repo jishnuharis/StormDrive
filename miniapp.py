@@ -24,6 +24,7 @@ from __future__ import annotations
 import html
 import os
 from aiohttp import web
+from aiohttp.abc import AbstractAccessLogger
 from telegram import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from config import BOT_TOKEN, OWNER_ID
 from store import Store
@@ -39,17 +40,22 @@ from web.common import (
     RateLimiter,
     verify_init_data,
     _bad,
-    make_stream_token,
-    check_stream_token,
     parse_range,
     READ_PER_MINUTE,
     WRITE_PER_MINUTE,
 )
 from web.context import Context
 
-__all__ = ["RateLimiter", "build_web_app", "check_stream_token", "make_stream_token", "parse_range",
+__all__ = ["RateLimiter", "build_web_app", "parse_range",
            "set_menu_button", "start", "stop", "verify_init_data", "STREAM_TTL"]
 
+
+
+class PathLogger(AbstractAccessLogger):
+    """Logs the path without the query string, so download codes stay out of the log."""
+
+    def log(self, request, response, time):
+        self.logger.info("%s %s %s %.2fs", request.method, request.path, response.status, time)
 
 
 def build_web_app(bot, store: Store, username: str,
@@ -103,7 +109,7 @@ def build_web_app(bot, store: Store, username: str,
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:
         app.router.add_get(route, static)
-    ctx = Context(bot, store, username, bot_token)
+    ctx = Context(bot, store, username, bot_token, owner_id)
     browse.register(app, ctx)
     files.register(app, ctx)
     folders.register(app, ctx)
@@ -121,7 +127,7 @@ async def start(application) -> None:
         return
     me = await application.bot.get_me()
     web_app = build_web_app(application.bot, application.bot_data["store"], me.username)
-    runner = web.AppRunner(web_app)
+    runner = web.AppRunner(web_app, access_log_class=PathLogger)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", port).start()
     application.bot_data["miniapp_runner"] = runner

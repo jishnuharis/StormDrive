@@ -441,15 +441,113 @@ def test_photo_preview_returns_the_image(bot_env):
     assert status == 200 and ctype == "image/jpeg" and body == b"\xff\xd8jpegdata"
 
 
-def test_stream_token_is_checked_and_expires():
-    import miniapp
+def test_grants_are_one_time_bound_and_cancellable(bot_env, monkeypatch, tmp_path):
+    from web import grants as module
 
-    token = miniapp.make_stream_token(7, "secret", now=1_000_000)
-    assert miniapp.check_stream_token(7, token, "secret", now=1_000_100)
-    assert not miniapp.check_stream_token(7, token, "secret", now=1_000_000 + miniapp.STREAM_TTL + 1)
-    assert not miniapp.check_stream_token(8, token, "secret", now=1_000_100)
-    assert not miniapp.check_stream_token(7, token, "other", now=1_000_100)
-    assert not miniapp.check_stream_token(7, "garbage", "secret", now=1_000_100)
+    clock = [1000.0]
+    monkeypatch.setattr(module.time, "time", lambda: clock[0])
+    grants = module.Grants(tmp_path / "g.db")
+    code = grants.new_code(7)
+    assert grants.redeem(8, code, "A") is None
+    token = grants.redeem(7, code, "A")
+    assert token and grants.redeem(7, code, "A") is None
+    assert grants.check(7, "download", token, "A")
+    assert module.Grants(tmp_path / "g.db").check(7, "download", token, "A")  # survives a restart
+    assert token.encode() not in (tmp_path / "g.db").read_bytes()  # only its hash is stored
+    assert not grants.check(7, "download", token, "B")
+    assert not grants.check(7, "view", token, "A")
+    clock[0] += module.DOWNLOAD_TTL + 1
+    assert not grants.check(7, "download", token, "A")
+    late = grants.new_code(7)
+    clock[0] += module.CODE_TTL + 1
+    assert grants.redeem(7, late, "A") is None
+    view, unused = grants.view(7), grants.new_code(7)
+    grants.cancel_all()
+    assert not grants.check(7, "view", view)
+    assert grants.redeem(7, unused, "A") is None
+
+
+def test_download_link_works_once_alerts_and_can_be_cancelled(bot_env):
+    from unittest.mock import AsyncMock
+
+    sent = AsyncMock()
+
+    async def scenario(client):
+        async def link():
+            issued = await client.post("/api/stream-token", json={"id": 3002, "download": True}, headers=SIGNED)
+            return (await issued.json())["url"]
+
+        url, me = await link(), {"User-Agent": "Mine"}
+        preview = await client.get(url, headers={"User-Agent": "TelegramBot"}, allow_redirects=False)
+        head = await client.head(url, headers=me)
+        first = await client.get(url, headers=me, allow_redirects=False)
+        again = await client.get(url, headers=me, allow_redirects=False)
+        cookie = f"sd_dl_3002={first.cookies['sd_dl_3002'].value}"
+        clean = first.headers["Location"]
+        mine = await client.get(clean, headers={**me, "Cookie": cookie})
+        body = await mine.read()
+        other = await client.get(clean, headers={"User-Agent": "Other", "Cookie": cookie})
+        pending = await link()
+        await client.post("/api/downloads/cancel", json={}, headers=SIGNED)
+        after = await client.get(clean, headers={**me, "Cookie": cookie})
+        unopened = await client.get(pending, headers=me, allow_redirects=False)
+        unsigned = await client.post("/api/downloads/cancel", json={})
+        return (preview.status, head.status, first.status, again.status, clean, mine.status, body,
+                other.status, after.status, unopened.status, unsigned.status)
+
+    original = MediaBot.__init__
+
+    def with_alerts(self, *args):
+        original(self, *args)
+        self.send_message = sent
+
+    MediaBot.__init__ = with_alerts
+    try:
+        got = _media_session(bot_env, {"video-id": b"0123456789"}, scenario)
+    finally:
+        MediaBot.__init__ = original
+    assert got == (403, 405, 303, 403, "/download/3002", 200, b"0123456789", 403, 403, 403, 401)
+    sent.assert_awaited_once()
+    assert sent.await_args.kwargs["chat_id"] == 42
+
+
+def test_cancelling_cuts_off_a_running_transfer(bot_env, monkeypatch):
+    from aiohttp import ClientPayloadError
+    from aiohttp.test_utils import TestClient, TestServer
+
+    import miniapp
+    import mtproto
+
+    async def size_of(mid):
+        return 200
+
+    async def iter_bytes(mid, start, end):
+        yield b"x" * 100
+        await asyncio.sleep(30)  # the rest never arrives unless the test fails
+        yield b"y" * 100
+
+    monkeypatch.setattr(mtproto, "enabled", lambda: True)
+    monkeypatch.setattr(mtproto, "size_of", size_of)
+    monkeypatch.setattr(mtproto, "iter_bytes", iter_bytes)
+    store = make_store(bot_env)
+    store.add_file({"message_id": 7, "filename": "long.mp4", "folder": "Root", "type": "video",
+                    "file_size": 500 * 1024 * 1024, "send_file_id": "x", "send_kind": "video"})
+    app = miniapp.build_web_app(FakeBot(), store, "storm_bot", bot_token=TOKEN, owner_id=42)
+
+    async def go():
+        async with TestClient(TestServer(app)) as client:
+            issued = await client.post("/api/stream-token", json={"id": 7}, headers=SIGNED)
+            cookie = f"sd_play_7={issued.cookies['sd_play_7'].value}"
+            running = await client.get("/stream/7", headers={"Cookie": cookie})
+            first = await running.content.readexactly(100)
+            await client.post("/api/downloads/cancel", json={}, headers=SIGNED)
+            try:
+                await asyncio.wait_for(running.read(), 5)
+            except ClientPayloadError:
+                return first, True
+            return first, False
+
+    assert asyncio.run(go()) == (b"x" * 100, True)
 
 
 def test_range_headers_are_parsed_and_checked():

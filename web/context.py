@@ -20,6 +20,7 @@ class Context:
     store: Store
     username: str
     bot_token: str
+    owner_id: int = 0
 
     async def batch(self, request, trashed: bool = False) -> tuple[list[int], dict] | web.Response:
         """Read and check the file IDs of a change. Returns (ids, body) or an error response.
