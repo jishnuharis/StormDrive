@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from parts import copy_file
+
 import asyncio
 import logging
 import time
 
-from config import ARCHIVE_CHAT_ID
 from sharepass import check_password
 from store import Store
 from telegram import Update
@@ -82,9 +83,7 @@ async def _open_share(update: Update, context, token: str, unlocked: bool = Fals
         await _ask(update, "file", token)
         return
     try:
-        await context.bot.copy_message(
-            chat_id=update.effective_chat.id, from_chat_id=ARCHIVE_CHAT_ID, message_id=rec["message_id"]
-        )
+        await copy_file(context.bot, store, update.effective_chat.id, rec["message_id"])
         store.count_open(token)
         if rec.get("share_once"):
             store.revoke_share_token(rec["message_id"])
@@ -92,13 +91,13 @@ async def _open_share(update: Update, context, token: str, unlocked: bool = Fals
         await update.message.reply_text("⚠️ This file is no longer available.")
 
 
-async def _send_files(bot, chat_id: int, ids: list[int]) -> int:
+async def _send_files(bot, store, chat_id: int, ids: list[int]) -> int:
     """Copy archive messages to a chat, waiting out Telegram's flood limit."""
     sent = 0
     for mid in ids:
         for _ in range(2):
             try:
-                await bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                await copy_file(bot, store, chat_id, mid)
                 sent += 1
                 break
             except RetryAfter as exc:
@@ -123,5 +122,5 @@ async def _open_folder_share(update: Update, context, token: str, unlocked: bool
     if share["once"]:
         store.revoke_folder_share(share["path"])
     ids = [f["message_id"] for f in store.tree_files(share["path"])]
-    sent = await _send_files(context.bot, update.effective_chat.id, ids)
+    sent = await _send_files(context.bot, context.bot_data["store"], update.effective_chat.id, ids)
     await update.message.reply_text(f"📤 Sent {sent} file(s)." if sent else "📭 No files to send.")

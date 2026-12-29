@@ -12,6 +12,7 @@ import views
 import services
 from actions import _act_here, _bulk, _rerun_search, _selection, _trash_one
 from archive import send_backup, send_disk_report
+from parts import copy_file
 from config import ARCHIVE_CHAT_ID, OWNER_ID, PAGE_SIZE, RECENT_N
 from media import effective_type, format_bytes
 from paths import child_path, normalize_path, parent_path
@@ -187,7 +188,7 @@ async def _cb_bknow(context, query, chat_id, uid, st, data) -> None:
 @_on("pgget")
 async def _cb_pgget(context, query, chat_id, uid, st, data) -> None:
     start = st["cpage"] * PAGE_SIZE
-    sent = await _send_files(context.bot, chat_id, st["view_ids"][start:start + PAGE_SIZE])
+    sent = await _send_files(context.bot, context.bot_data["store"], chat_id, st["view_ids"][start:start + PAGE_SIZE])
     await query.answer(f"📤 Sent {sent} file(s).")
     return
 
@@ -245,7 +246,7 @@ async def _cb_fi(context, query, chat_id, uid, st, data) -> None:
 async def _cb_get(context, query, chat_id, uid, st, data) -> None:
     mid = int(data[4:])
     try:
-        await context.bot.copy_message(chat_id=chat_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+        await copy_file(context.bot, context.bot_data["store"], chat_id, mid)
         await query.answer("📤 Sent.")
     except Exception as exc:
         log.warning("could not send %s", mid, exc_info=True)

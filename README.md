@@ -150,9 +150,9 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 ## Limitations
 
 - Thumbnails come from Telegram's own thumbnails, or are rendered from the file (a video frame, a song's cover art, a PDF's first page). The Bot API stops at 20 MB, so larger files get a rendered preview only when `API_ID` and `API_HASH` are set.
-- Mini App uploads are limited to 2000 MB per file when `API_ID` and `API_HASH` are set, and 50 MB otherwise. Large files need that much free disk space on the server while they upload, and the upload must finish within the one-hour sign-in.
+- With `API_ID` and `API_HASH` set, Mini App uploads over 2000 MB are stored in parts and shown as one file (in the chat and in share links they arrive as a one-time download button, which needs `PUBLIC_URL`). Without them the limit is 50 MB. Large files need that much free disk space on the server while they upload, and the upload must finish within the one-hour sign-in.
 - Offline copies are removed when the file is unfavourited or moved to Trash (checked the next time the app is online).
-- Offline files: favourites only, up to 50 MB each and 200 MB per device. Opening the app with no connection depends on the Telegram client and browser.
+- Offline files: favourites only, up to 500 MB each, within the free space the browser allows. Opening the app with no connection depends on the Telegram client and browser.
 - Search inside documents covers PDF, DOCX and text files up to 20 MB (first 50 pages of a PDF). Scanned pages have no text to search.
 - The Mini App's Trash view lists the 500 most recently deleted files.
 - The Mini App signs you in for one hour. After that, reopen it from the bot.

@@ -638,7 +638,7 @@ async def probe_duration(data: bytes) -> int | None:
 
 
 async def preview_image(bot, file_id: str, file_size: int | None, file_type: str,
-                        message_id: int | None = None, found: dict | None = None) -> bytes | None:
+                        message_id: int | None = None, found: dict | None = None, fetch=None) -> bytes | None:
     """A video frame, a song's cover art or a PDF's first page.
 
     Files over the Bot API limit are fetched over MTProto when it is set up.
@@ -655,8 +655,8 @@ async def preview_image(bot, file_id: str, file_size: int | None, file_type: str
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "file"
             if large:
-                fetch = mtproto.download(message_id, source, whole=file_type == "document")
-                if not await asyncio.wait_for(fetch, 180):
+                job = fetch(source) if fetch else mtproto.download(message_id, source, whole=file_type == "document")
+                if not await asyncio.wait_for(job, 180):
                     return None
             else:
                 tg_file = await bot.get_file(file_id)

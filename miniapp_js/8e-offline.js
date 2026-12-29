@@ -1,7 +1,11 @@
   // ---- offline favourites: copies kept on this device ----
   // Only what the app can show by itself is offered. Each copy is tied to the Telegram account that saved it.
-  const OFFLINE_FILE_MAX = 50 * 1000 * 1000;    // the server refuses more than this too
-  const OFFLINE_TOTAL_MAX = 200 * 1000 * 1000;
+  const OFFLINE_FILE_MAX = 500 * 1000 * 1000;   // the server refuses more than this too
+  // What is left for offline files: most of the free space, or 1 GB where the browser will not say.
+  async function offlineRoom(used) {
+    const est = await navigator.storage?.estimate?.().catch(() => null);
+    return est?.quota ? (est.quota - (est.usage || 0)) * 0.8 : 1000 * 1000 * 1000 - used;
+  }
   const offlineUrls = new Map();                // id -> object URL of a copy that was opened
   const offlineOwner = () => window.Telegram.WebApp.initDataUnsafe?.user?.id || 0;
   const offlineKind = (f) => mediaKind(f) || (/\.(txt|md|csv|json|log|py|js|html|css)$/i.test(f.name) ? "text" : "");
@@ -44,9 +48,9 @@
   }
 
   async function offlineSave(f) {
-    if (!f.size || f.size > OFFLINE_FILE_MAX) throw new Error("Only files up to 50 MB can be kept offline.");
+    if (!f.size || f.size > OFFLINE_FILE_MAX) throw new Error("Only files up to 500 MB can be kept offline.");
     const used = (await offlineAll()).reduce((n, e) => n + e.size, 0);
-    if (used + f.size > OFFLINE_TOTAL_MAX) throw new Error("Offline files are full (200 MB). Remove one first.");
+    if (f.size > await offlineRoom(used)) throw new Error("Not enough space on this device. Remove an offline file first.");
     if (!f.favourite) await postJson("/api/favourite", { id: f.id, on: true });
     setStatus("Saving for offline use...");
     const blob = await (await api(`/api/offline/${f.id}`)).blob();
@@ -96,6 +100,21 @@
     offlineTimer = setTimeout(() => offlineSync().then((changed) => {
       if (changed && state.tab === "saved" && savedView === "offline") showTab("saved");
     }).catch(() => { /* no connection: checked again next time */ }), 500);
+  }
+
+  // "Keep offline" for a selection: one at a time, and whatever cannot be kept is skipped.
+  async function offlineKeepMany(ids) {
+    let saved = 0, skipped = 0, why = "";
+    for (const id of ids) {
+      try {
+        const f = await (await api(`/api/file/${id}`)).json();
+        if (!offlineKind(f) || !window.indexedDB) { skipped++; why ||= "This type cannot be opened offline."; continue; }
+        if (!(await offlineGet(id))) await offlineSave(f);
+        saved++;
+      } catch (e) { skipped++; why ||= e.message; }
+    }
+    setStatus(`Kept ${saved} offline.` + (skipped ? ` Skipped ${skipped}: ${why}` : ""));
+    reload();
   }
 
   // The button in the file panel. Null for types the app cannot show without a connection.

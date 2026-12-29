@@ -6,7 +6,7 @@
     faq: [
       ["Where are my files kept?", "In a private Telegram group that only the owner controls. The bot keeps names, folders and tags in its own database."],
       ["Who can open the drive?", "Only the owner. Everyone else sees this page."],
-      ["How large can a file be?", "Uploads here can be up to 2000 MB when the bot has MTProto set up, and 50 MB otherwise. Send larger files to the bot in the chat."],
+      ["How large can a file be?", "With MTProto set up, uploads here have no fixed limit (files over 2000 MB are stored in parts). Otherwise the limit is 50 MB. Send larger files to the bot in the chat."],
       ["Can I recover a deleted file?", "Yes. It stays in Trash for 30 days, unless you delete it for good."],
       ["Why am I asked to reopen it?", "Sign-in lasts one hour. Open the drive from the bot again."],
       ["Can I run my own?", "Yes. StormDrive is open source under the MIT license."],

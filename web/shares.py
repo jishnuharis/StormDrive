@@ -6,7 +6,7 @@ from aiohttp import web
 import asyncio
 import services
 import sharepass
-from config import ARCHIVE_CHAT_ID
+from parts import copy_file
 from dbthread import db as _db
 
 from web.common import (
@@ -34,7 +34,7 @@ def register(app: web.Application, ctx: Context) -> None:
         if hashed or current.get("share_once"):
             # Opening that link would ask for the password, or use it up. Send the file instead.
             try:
-                await ctx.bot.copy_message(chat_id=ctx.owner_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                await copy_file(ctx.bot, ctx.store, ctx.owner_id, mid)
             except Exception:
                 log.warning("could not send %s to the owner", mid, exc_info=True)
                 return _bad("Could not send that file. Try again.", 502)

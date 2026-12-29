@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS folders (
     created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS file_parts (
+    message_id INTEGER NOT NULL, idx INTEGER NOT NULL, part_id INTEGER NOT NULL, size INTEGER NOT NULL,
+    PRIMARY KEY (message_id, idx));
 CREATE TABLE IF NOT EXISTS pins (path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS inbox_rules (pattern TEXT PRIMARY KEY, folder TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folder_style (path TEXT PRIMARY KEY, color TEXT NOT NULL, icon TEXT NOT NULL);
@@ -541,6 +544,18 @@ class Store:
     def hard_delete_file(self, message_id: int) -> None:
         with self._tx() as c:
             c.execute("DELETE FROM files WHERE message_id = ?", (int(message_id),))
+            c.execute("DELETE FROM file_parts WHERE message_id = ?", (int(message_id),))
+
+    def get_parts(self, message_id: int) -> list[tuple[int, int]]:
+        """(Telegram message ID, size) of each part, in order. Empty for an ordinary file."""
+        rows = self._query("SELECT part_id, size FROM file_parts WHERE message_id = ? ORDER BY idx",
+                           (int(message_id),))
+        return [(r["part_id"], r["size"]) for r in rows]
+
+    def set_parts(self, message_id: int, parts: list[tuple[int, int]]) -> None:
+        with self._tx() as c:
+            c.executemany("INSERT OR REPLACE INTO file_parts VALUES (?, ?, ?, ?)",
+                          [(int(message_id), i, part, size) for i, (part, size) in enumerate(parts)])
 
     def move_files(self, message_ids: list[int], dest: str) -> int:
         dest = normalize_path(dest)

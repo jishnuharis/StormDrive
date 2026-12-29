@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from pathlib import Path
 
 from config import API_HASH, API_ID, ARCHIVE_CHAT_ID, BOT_TOKEN, DATA_DIR
@@ -58,16 +59,37 @@ async def _message(message_id: int):
     return client, await client.get_messages(peer, ids=message_id)
 
 
-async def upload(path: Path, name: str) -> int:
-    """Send a file of up to 2000 MB to the archive group as a document. Returns its message ID."""
+PIECE = 512 * 1024  # upload piece size Telegram expects
+SMALL = 10 * 1024 * 1024  # above this Telegram wants the "big file" calls
+
+
+def new_file_id() -> int:
+    return secrets.randbits(62)
+
+
+async def save_part(file_id: int, index: int, total: int, data: bytes, big: bool) -> None:
+    """Hand one piece of a file to Telegram. Sending the same piece again is harmless."""
+    from telethon.tl.functions.upload import SaveBigFilePartRequest, SaveFilePartRequest
+
+    client = await _get_client()
+    request = (SaveBigFilePartRequest(file_id, index, total, data) if big
+               else SaveFilePartRequest(file_id, index, data))
+    if not await client(request):
+        raise OSError("Telegram did not accept a piece")
+
+
+async def send_parts(file_id: int, total: int, name: str, big: bool) -> int:
+    """Turn the saved pieces into a document in the archive group. Returns its message ID."""
     from telethon import utils
     from telethon.tl import types
 
     client = await _get_client()
     peer_id, peer_type = utils.resolve_id(ARCHIVE_CHAT_ID)
     peer = await client.get_input_entity(peer_type(peer_id))
+    handle = (types.InputFileBig(file_id, total, name) if big
+              else types.InputFile(file_id, total, name, ""))
     message = await client.send_file(
-        peer, str(path), force_document=True, attributes=[types.DocumentAttributeFilename(name)])
+        peer, handle, force_document=True, attributes=[types.DocumentAttributeFilename(name)])
     return message.id
 
 

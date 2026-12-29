@@ -90,7 +90,7 @@
   const label = (id, glyph, text) => $(id).replaceChildren(icon(glyph, 20), h("span", { text }));
   [["share-btn", "share", "Share"], ["move-btn", "folder", "Move"], ["copy-btn", "copy", "Copy"], ["rename-btn", "edit", "Rename"],
     ["all-btn", "checkall", "Select all"], ["none-btn", "uncheck", "Deselect all"], ["invert-btn", "invert", "Invert selection"],
-    ["trash-btn", "trash", "Move to Trash"], ["folder-share", "share", "Share"], ["folder-all", "checkall", "Select all"],
+    ["trash-btn", "trash", "Move to Trash"], ["offline-btn", "cloud", "Keep offline"], ["folder-share", "share", "Share"], ["folder-all", "checkall", "Select all"],
     ["folder-none", "uncheck", "Deselect all"], ["folder-invert", "invert", "Invert selection"],
     ["folder-trash", "trash", "Move to Trash"]].forEach((row) => label(...row));
   // The labels follow what is selected: pin or unpin, add or remove.
@@ -203,6 +203,9 @@
   $("trash-btn").addEventListener("click", trashPicked);
   $("zip-btn").addEventListener("click", () => {
     if (state.picked.size) downloadZip({ ids: Array.from(state.picked) });
+  });
+  $("offline-btn").addEventListener("click", () => {
+    if (state.picked.size) offlineKeepMany(Array.from(state.picked));
   });
   $("picker-close").addEventListener("click", () => {
     $("picker").hidden = true;

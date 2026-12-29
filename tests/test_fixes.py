@@ -116,11 +116,15 @@ def test_large_upload_goes_over_mtproto_in_the_background(bot_env, monkeypatch):
     monkeypatch.setattr(web.uploads, "MAX_UPLOAD", 4)  # so that 8 bytes counts as large
     sent = {}
 
-    async def upload(path, name):
-        sent.update(data=path.read_bytes(), name=name)
+    async def save_part(_file_id, _index, _total, data, _big):
+        sent["data"] = data
+
+    async def send_parts(_file_id, _total, name, _big):
+        sent["name"] = name
         return 900
 
-    monkeypatch.setattr(mtproto, "upload", upload)
+    monkeypatch.setattr(mtproto, "save_part", save_part)
+    monkeypatch.setattr(mtproto, "send_parts", send_parts)
     document = N(file_name="big.bin", file_unique_id="u9", file_id="f9", file_size=8,
                  thumbnail=None, mime_type="application/octet-stream")
     copy = N(message_id=901, document=None, video=document)

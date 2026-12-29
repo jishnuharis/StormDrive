@@ -124,6 +124,7 @@
       ])),
       onlyFiles && item("star", fav ? "Remove from favourites" : "Add to favourites", () => $("fav-btn").click()),
       onlyFolders && item(pinned ? "unpin" : "pin", pinned ? "Unpin" : "Pin", () => $("folder-pin").click()),
+      onlyFiles && item("cloud", "Keep offline", () => offlineKeepMany(files)),
       one && item("share", "Share", () => openShareSheet(files.length ? { id: files[0] } : { path: folders[0] })),
       one && onlyFiles && item("download", "Download", () => download(files[0])),
       one && item("info", "Details", () => (files.length ? openFilePanel(files[0]) : openStorage(folders[0]))),

@@ -7,6 +7,7 @@ from dbthread import db
 
 import services
 import views
+from parts import copy_file
 from config import ARCHIVE_CHAT_ID, IST, PAGE_SIZE
 from datetime import datetime, timedelta
 from paths import normalize_path, now_ist_iso
@@ -83,7 +84,7 @@ async def _bulk(ctx, query, chat_id, st, key) -> None:
         await query.answer("⚠️ Nothing selected.", show_alert=True)
         return
     if key == "get":
-        sent = await _send_files(ctx.bot, chat_id, ids)
+        sent = await _send_files(ctx.bot, store, chat_id, ids)
         await query.answer(f"📤 Sent {sent} file(s).")
     elif key == "fav":
         for mid in ids:
@@ -137,7 +138,7 @@ async def _act_here(ctx, query, chat_id, st) -> None:
             if rec is None or rec.get("deleted_at"):
                 continue
             try:
-                new = await ctx.bot.copy_message(chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                new = await copy_file(ctx.bot, store, ARCHIVE_CHAT_ID, mid)
             except Exception:
                 failed += 1
                 continue

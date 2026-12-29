@@ -5,20 +5,19 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import secrets
-import tempfile
-import zipfile
 import re
 from pathlib import Path
 from urllib.parse import quote
 from aiohttp import web
 import mtproto
+import parts
+import zipstream
 
 from config import DATA_DIR
 from media import download_name
 from web.common import (
     log,
     BOT_DOWNLOAD_LIMIT,
-    MAX_UPLOAD,
     PLAY_LIMIT,
     STREAM_TTL,
     stream_cookie,
@@ -36,7 +35,8 @@ from web.grants import DOWNLOAD_TTL, Grants
 # Link previewers must not use up a one-time code.
 PREVIEWERS = re.compile(r"TelegramBot|Googlebot|bingbot|Twitterbot|Slackbot|Discordbot|"
                         r"facebookexternalhit|WhatsApp|SkypeUriPreview|crawler|spider", re.I)
-ZIP_FILES, ZIP_BYTES = 100, 200 * 1024 * 1024
+ZIP_FILES = 2000  # no size limit: the ZIP is streamed, nothing is kept on disk
+OFFLINE_MAX = 500 * 1000 * 1000
 USED_LINK = "This download link was already used, expired or cancelled. Tap Download again."
 
 
@@ -44,10 +44,21 @@ def _playable(rec: dict) -> bool:
     return _matches_filter(rec.get("type"), "video") or _matches_filter(rec.get("type"), "audio")
 
 
+class _Crcs(dict):
+    """CRCs already worked out, written through to disk so a restart keeps them."""
+
+    def __init__(self, grants: Grants, found: dict):
+        super().__init__(found)
+        self._grants = grants
+
+    def __setitem__(self, mid: int, crc: int) -> None:
+        super().__setitem__(mid, crc)
+        self._grants.save_crc(mid, crc)
+
+
 def register(app: web.Application, ctx: Context) -> None:
     bot = ctx.bot
     grants = Grants(DATA_DIR / "grants.db")
-    zips: dict[int, list[int]] = {}  # download key (negative) -> file ids
     active: set = set()  # connections that are sending a file right now
     cancelled = 0  # goes up each time everything is cancelled
     alerts: set[asyncio.Task] = set()
@@ -127,6 +138,9 @@ def register(app: web.Application, ctx: Context) -> None:
                 await response.write_eof()
         except ConnectionError:
             pass  # the player moved on, was closed, or the transfer was cancelled
+        except Exception:
+            log.warning("a transfer failed part way", exc_info=True)
+            transport.abort()  # so the browser reports a failure, not a short file
         finally:
             active.discard(transport)
         return response
@@ -207,7 +221,7 @@ def register(app: web.Application, ctx: Context) -> None:
         if not rec.get("favourite"):
             return _bad("Only favourites can be kept offline.", 403)
         size = rec.get("file_size")
-        if not size or size > MAX_UPLOAD or (size > BOT_DOWNLOAD_LIMIT and not mtproto.enabled()):
+        if not size or size > OFFLINE_MAX or (size > BOT_DOWNLOAD_LIMIT and not mtproto.enabled()):
             return _bad("This file is too large to keep offline.", 413)
         return await _serve(request, rec, True, epoch)
 
@@ -237,7 +251,7 @@ def register(app: web.Application, ctx: Context) -> None:
         token = grants.redeem(mid, code, agent)
         if token is None:
             return _bad(USED_LINK, 403)
-        rec = ({"filename": f"ZIP of {len(zips.get(mid, []))} files"} if route == "zip"
+        rec = ({"filename": f"ZIP of {len(grants.zip_ids(mid))} files"} if route == "zip"
                else await ctx.live_file(mid))
         if rec is None:
             return _bad("That file no longer exists.", 404)
@@ -262,42 +276,46 @@ def register(app: web.Application, ctx: Context) -> None:
         if not records:
             return _bad("There is nothing to zip.", 404)
         sizes = [r.get("file_size") for r in records]
-        if len(records) > ZIP_FILES or not all(sizes) or sum(sizes) > ZIP_BYTES:
-            return _bad(f"A ZIP can hold {ZIP_FILES} files and {ZIP_BYTES // 1024 // 1024} MB at most.", 413)
+        if len(records) > ZIP_FILES or not all(sizes):
+            return _bad(f"A ZIP can hold {ZIP_FILES} files at most.", 413)
+        if not mtproto.enabled() and max(sizes) > BOT_DOWNLOAD_LIMIT:
+            return _bad("Files over 20 MB need API_ID and API_HASH to go in a ZIP.", 413)
         key = secrets.randbelow(2**31) + 1
-        zips[-key] = [r["message_id"] for r in records]
+        grants.save_zip(-key, [r["message_id"] for r in records])
         return web.json_response({"url": f"/zip/{key}?code={grants.new_code(-key)}"})
 
     async def _serve_zip(request, key: int, epoch: int):
-        records = [await ctx.live_file(mid) for mid in zips.get(key, [])]
+        records = [await ctx.live_file(mid) for mid in grants.zip_ids(key)]
         if not records or not all(records):
             return _bad("Some of those files are gone. Make the ZIP again.", 404)
-        with tempfile.TemporaryDirectory() as folder:
-            target, used = Path(folder) / "files.zip", set()
-            with zipfile.ZipFile(target, "w") as archive:  # stored, not compressed: fast
-                for rec in records:
-                    path = Path(folder) / str(rec["message_id"])  # never the shared video cache
-                    if not await _fetch(rec, path):
-                        return _bad(f"Could not fetch {rec['filename']}. Try again.", 502)
-                    name = download_name(rec).replace("/", "_").replace("\\", "_")
-                    parent = rec["folder"].removeprefix("Root").strip("/")
-                    arc = f"{parent}/{name}" if parent else name
-                    if arc.lower() in used:
-                        arc = f"{parent}/{rec['message_id']}_{name}".lstrip("/")
-                    used.add(arc.lower())
-                    info = zipfile.ZipInfo(arc)  # fixed date, so a resumed download matches
-                    await asyncio.to_thread(archive.writestr, info, path.read_bytes())
-                    path.unlink()
-            size = target.stat().st_size
-            headers = {"Content-Type": "application/zip", "Cache-Control": "private, no-store",
-                       "Accept-Ranges": "bytes", "Content-Disposition": 'attachment; filename="stormdrive.zip"'}
-            return await _send(request, headers, size, f'"zip{-key}-{size}"',
-                               lambda start, end: _read_file(target, start, end), epoch)
+        entries, used = [], set()
+        for rec in records:
+            name = download_name(rec).replace("/", "_").replace("\\", "_")
+            parent = rec["folder"].removeprefix("Root").strip("/")
+            arc = f"{parent}/{name}" if parent else name
+            if arc.lower() in used:
+                arc = f"{parent}/{rec['message_id']}_{name}".lstrip("/")
+            used.add(arc.lower())
+            entries.append((arc, rec["file_size"], rec["message_id"]))
+        by_id = {r["message_id"]: r for r in records}
+        headers = {"Content-Type": "application/zip", "Cache-Control": "private, no-store",
+                   "Accept-Ranges": "bytes", "Content-Disposition": 'attachment; filename="stormdrive.zip"'}
+        crcs = _Crcs(grants, grants.crcs([e[2] for e in entries]))
+        return await _send(request, headers, zipstream.total_size(entries), f'"zip{-key}"',
+                           lambda start, end: zipstream.stream(
+                               entries, lambda mid: _file_chunks(by_id[mid]), crcs, start, end), epoch)
 
-    async def _fetch(rec: dict, path: Path) -> bool:
-        if rec["file_size"] <= BOT_DOWNLOAD_LIMIT and rec.get("send_file_id"):
-            return await _fetch_to_cache(rec, path)
-        return mtproto.enabled() and await _fetch_via_mtproto(rec, path)
+    async def _file_chunks(rec: dict):
+        mid, size = rec["message_id"], rec["file_size"]
+        if ctx.store.get_parts(mid):
+            source = parts.iter_file(ctx.store, mid, 0, size - 1)
+        elif mtproto.enabled():
+            source = mtproto.iter_bytes(mid, 0, size - 1)
+        else:
+            yield await _download(rec["send_file_id"])
+            return
+        async for chunk in source:
+            yield chunk
 
     async def cancel_downloads(_request):
         nonlocal cancelled
@@ -323,6 +341,15 @@ def register(app: web.Application, ctx: Context) -> None:
         if not size:
             return _bad("This video cannot be played here.", 404)
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
+        if ctx.store.get_parts(mid):
+            if not mtproto.enabled():
+                return _bad("Large files need API_ID and API_HASH.", 413)
+            headers["Content-Type"] = mimetypes.guess_type(rec["filename"])[0] or "application/octet-stream"
+            if download or headers["Content-Type"] == "application/pdf":
+                how = "inline" if headers["Content-Type"] == "application/pdf" else "attachment"
+                headers["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(download_name(rec))}"
+            return await _send(request, headers, size, f'"{mid}-{size}"',
+                               lambda start, end: parts.iter_file(ctx.store, mid, start, end), epoch)
         path = _cache_file(mid)
         headers["Content-Type"] = mimetypes.guess_type(rec["filename"])[0] or "application/octet-stream"
         if download or headers["Content-Type"] == "application/pdf":

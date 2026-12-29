@@ -100,7 +100,8 @@ async def delete_forever(bot, chat_id: int, store: Store, ids: list[int]) -> tup
         rec = await db(store.get_file, mid)
         if rec is None or not rec.get("deleted_at"):
             continue
-        if await _delete_message(bot, chat_id, mid):
+        ids_in_group = [part for part, _size in await db(store.get_parts, mid)] or [mid]
+        if all([await _delete_message(bot, chat_id, part) for part in ids_in_group]):
             await db(store.hard_delete_file, mid)
             deleted.append(mid)
         else:

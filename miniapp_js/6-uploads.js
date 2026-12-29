@@ -45,6 +45,7 @@
   // Removes the server's copy of an unfinished upload.
   function forgetRemote(item) {
     if (item.uploadId) {
+      remembered(item, "");
       fetch(`/api/upload/${item.uploadId}`, { method: "DELETE", headers: authHeaders() }).catch(() => {});
       item.uploadId = null;
     }
@@ -117,11 +118,23 @@
     queueChip.textContent = `Uploads ${done}/${queue.length}`;
   }
 
+  // The session ID is remembered on this device, so picking the same file again resumes it.
+  const resumeKey = (item) => `up:${item.file.name}:${item.file.size}:${item.file.lastModified}:${item.folder}`;
+  function remembered(item, value) {
+    try {
+      if (value === undefined) return localStorage.getItem(resumeKey(item));
+      if (value) localStorage.setItem(resumeKey(item), value);
+      else localStorage.removeItem(resumeKey(item));
+    } catch (e) { /* no storage: resuming still works while the app is open */ }
+    return null;
+  }
+
   // Sends one file: start a session, send its bytes in chunks, then store it.
   // Every step is idempotent, so a paused or failed file resumes from the position the server already has.
   async function sendFile(item) {
     item.ctrl = new AbortController();
     try {
+      item.uploadId ||= remembered(item);
       if (!item.uploadId) {
         setItem(item, "active", "Starting");
         const res = await send(item, "/api/upload/start", {
@@ -130,11 +143,13 @@
         const data = await readJson(res);
         if (!res.ok) return setItem(item, "failed", data.error || "Could not start the upload.");
         item.uploadId = data.id;
+        remembered(item, data.id);
       }
       const id = item.uploadId;
       const status = await send(item, `/api/upload/${id}`, { headers: authHeaders() });
       if (status.status === 404) {
         item.uploadId = null;
+        remembered(item, "");
         return setItem(item, "failed", "The upload expired. Retry to start it again.");
       }
       let offset = (await readJson(status)).received || 0;
@@ -165,7 +180,7 @@
       }
       item.finishing = false;
       const data = await readJson(done);
-      if (done.ok) return setItem(item, "done", "Done");
+      if (done.ok) { remembered(item, ""); return setItem(item, "done", "Done"); }
       if (done.status === 409 && data.received === undefined) return setItem(item, "duplicate", data.error || "Already stored.");
       if (done.status === 404) item.uploadId = null;
       return setItem(item, "failed", data.error || "Upload failed. Retry to resume.");
@@ -219,7 +234,7 @@
   function uploadFiles(files, folder) {
     pref("lastdest", folder);
     files.forEach((file) => {
-      const tooBig = file.size > maxUpload;
+      const tooBig = file.size > maxUpload && maxUpload <= 1e9; // with MTProto, longer files are split
       queue.push({ file, folder, force: false, tooBig, uploadId: null, progress: 0, paused: false, finishing: false,
         state: tooBig ? "failed" : "waiting", note: tooBig ? `Over ${sizeLabel()}. Send it in the chat.` : "Waiting" });
     });

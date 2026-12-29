@@ -7,6 +7,7 @@ from aiohttp import web
 from telegram.error import RetryAfter, TelegramError
 import services
 from dbthread import db as _db
+from parts import copy_file
 from config import ARCHIVE_CHAT_ID
 from paths import child_path, parent_path
 from store import now_ist_iso
@@ -88,8 +89,7 @@ def register(app: web.Application, ctx: Context) -> None:
     async def _copy_message(mid):
         for attempt in (1, 2):
             try:
-                return await bot.copy_message(
-                    chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                return await copy_file(bot, store, ARCHIVE_CHAT_ID, mid)
             except RetryAfter as exc:
                 retry = exc.retry_after
                 wait = retry.total_seconds() if hasattr(retry, "total_seconds") else retry

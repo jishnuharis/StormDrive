@@ -9,6 +9,7 @@ from telegram.error import TelegramError
 import services
 from dbthread import db as _db
 from archive import backup_ages, backup_health, send_backup
+from parts import copy_file
 from config import ARCHIVE_CHAT_ID
 from media import classify_by_extension
 from store import now_ist_iso
@@ -196,8 +197,7 @@ def register(app: web.Application, ctx: Context) -> None:
             for done, mid in enumerate(ids):
                 rec = await _db(store.get_file, mid)
                 try:
-                    sent = await bot.copy_message(
-                        chat_id=ARCHIVE_CHAT_ID, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+                    sent = await copy_file(bot, store, ARCHIVE_CHAT_ID, mid)
                 except TelegramError:
                     return _bad(f"Telegram stopped after {done} of {len(ids)} copies.", 502)
                 await _db(store.add_file, {

@@ -18,6 +18,7 @@ from telegram import InlineKeyboardButton as B
 from telegram import InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import BadRequest
 
+from parts import download_edges
 from config import THUMB_DIR
 from media import (
     SHEET_CELL,
@@ -99,8 +100,11 @@ def needs_duration(rec: dict) -> bool:
 async def make_preview(bot, rec: dict, file_id: str, store=None) -> bool:
     """Save a picture if the file has none, and its length if ``store`` is given and it is unknown."""
     found: dict = {}
+    fetch = None
+    if getattr(store, "get_parts", None) and store.get_parts(rec["message_id"]):
+        fetch = lambda target: download_edges(store, rec["message_id"], target, rec["file_size"])
     data = await preview_image(bot, file_id, rec.get("file_size"), effective_type(rec),
-                               rec.get("message_id"), found)
+                               rec.get("message_id"), found, fetch)
     if store is not None and found and needs_duration(rec):
         rec["duration"] = found["duration"]
         await db(store.update_file, rec["message_id"], duration=found["duration"])
