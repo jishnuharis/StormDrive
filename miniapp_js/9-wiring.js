@@ -218,11 +218,18 @@
   applySort();
   updateBar();
   async function boot() {
+    const kept = await offlineAll();
+    if (kept.length) offlineWorker(true);
     try {
       const me = await (await api("/api/me")).json();
       if (me.max_upload) maxUpload = me.max_upload;
+      offlineSyncSoon();  // catch up with changes made in the chat or on another device
     }
-    catch (e) { if (e.message === SESSION_MSG) return showGuest(); /* offline: the views offer a retry */ }
+    catch (e) {
+      if (e.message === SESSION_MSG) return showGuest();
+      // No connection: go straight to what is on the device. The other views offer a retry.
+      if (kept.length && (e instanceof TypeError || !navigator.onLine)) { savedView = "offline"; return showTab("saved"); }
+    }
     loadFolder("Root");
     showTab(pref("start") === "files" ? "files" : "home");
   }

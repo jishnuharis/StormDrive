@@ -103,8 +103,12 @@ def build_web_app(bot, store: Store, username: str,
         if name.endswith(".html"):  # link previews need a full address for the picture
             public = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
             body = body.replace(b"__PUBLIC_URL__", html.escape(public).encode())
-        return web.Response(body=body, content_type=ctype.split(";")[0],
-                            charset="utf-8" if ctype.startswith("text/") else None)
+        response = web.Response(body=body, content_type=ctype.split(";")[0],
+                                charset="utf-8" if ctype.startswith("text/") else None)
+        if name == "sw.js":  # the worker also keeps Telegram's script, so it must be able to fetch it
+            response.headers["Content-Security-Policy"] = SECURITY_HEADERS["Content-Security-Policy"].replace(
+                "connect-src 'self'", "connect-src 'self' https://telegram.org")
+        return response
 
     app = web.Application(middlewares=[guard], client_max_size=MAX_BODY)
     for route in STATIC:

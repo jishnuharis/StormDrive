@@ -136,14 +136,16 @@
     if (!res.ok) {
       let message = "Request failed.";
       try { message = (await res.json()).error || message; } catch (e) { /* not JSON */ }
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = res.status;  // callers can tell a duplicate (409) from other failures
+      throw error;
     }
     return res;
   }
 
   async function postJson(url, body) {
     // A change makes the saved copies wrong. A stream token changes nothing.
-    if (url !== "/api/stream-token") { pageCache.clear(); folderCache.clear(); }
+    if (url !== "/api/stream-token") { pageCache.clear(); folderCache.clear(); offlineSyncSoon(); }
     const res = await api(url, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
@@ -259,7 +261,7 @@
   function stopMedia() {
     viewSeq++;
     viewStep = null;
-    releaseMedia("#sheet video, #sheet audio, #screen video");
+    releaseMedia("#sheet video, #sheet audio, #screen video, #screen audio");
   }
   function killMedia(v) { v.pause(); v.removeAttribute("src"); v.load(); }
   function closeMini() {

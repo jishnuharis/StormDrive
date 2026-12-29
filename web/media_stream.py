@@ -18,6 +18,7 @@ from media import download_name
 from web.common import (
     log,
     BOT_DOWNLOAD_LIMIT,
+    MAX_UPLOAD,
     PLAY_LIMIT,
     STREAM_TTL,
     stream_cookie,
@@ -197,6 +198,19 @@ def register(app: web.Application, ctx: Context) -> None:
                          secure=True, httponly=True, samesite="Strict")
         return reply
 
+    async def offline_copy(request):
+        """A favourite's bytes, for the app to keep on the device. The sign-in data is checked by the guard."""
+        epoch = cancelled
+        rec = await ctx.live_file(int(request.match_info["id"]))
+        if rec is None:
+            return _bad("That file no longer exists.", 404)
+        if not rec.get("favourite"):
+            return _bad("Only favourites can be kept offline.", 403)
+        size = rec.get("file_size")
+        if not size or size > MAX_UPLOAD or (size > BOT_DOWNLOAD_LIMIT and not mtproto.enabled()):
+            return _bad("This file is too large to keep offline.", 413)
+        return await _serve(request, rec, True, epoch)
+
     async def download(request):
         return await _guarded(request, int(request.match_info["id"]), "download")
 
@@ -333,6 +347,7 @@ def register(app: web.Application, ctx: Context) -> None:
 
     app.router.add_get("/api/preview/{id:\\d+}", preview)
     app.router.add_post("/api/stream-token", stream_token)
+    app.router.add_get("/api/offline/{id:\\d+}", offline_copy, allow_head=False)
     app.router.add_get("/stream/{id:\\d+}", stream)
     app.router.add_get("/download/{id:\\d+}", download, allow_head=False)
     app.router.add_post("/api/downloads/cancel", cancel_downloads)

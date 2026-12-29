@@ -8,6 +8,7 @@ import shutil
 import time
 from types import SimpleNamespace
 from aiohttp import web
+import fetchurl
 import mtproto
 from telegram.error import RetryAfter, TelegramError
 from dbthread import db as _db
@@ -244,6 +245,25 @@ def register(app: web.Application, ctx: Context) -> None:
     async def upload_log_view(_request):
         return web.json_response({"uploads": await _db(store.upload_log, 100)})
 
+    async def save_link(request):
+        """Save a public web link, the same way /save does in the chat."""
+        body = await ctx.json(request)
+        link = body.get("url") if body else None
+        if not isinstance(link, str) or not link.strip() or len(link) > fetchurl.LINK_LIMIT:
+            return _bad(f"Send a link of up to {fetchurl.LINK_LIMIT} characters.")
+        try:
+            saved = await fetchurl.save_link(bot, store, link.strip(), body.get("force") is True)
+        except fetchurl.Duplicate as dup:
+            return _bad(str(dup), 409)
+        except ValueError as err:
+            return _bad(str(err))
+        except Exception:
+            log.warning("could not save a link", exc_info=True)
+            return _bad("Could not save that link. Try again.", 502)
+        return web.json_response({"file": _file_json(saved.rec), "folder": saved.folder,
+                                  "message": fetchurl.saved_text(saved)})
+
+    app.router.add_post("/api/save-link", save_link)
     app.router.add_post("/api/upload", upload)
     app.router.add_post("/api/upload/start", upload_start)
     app.router.add_get("/api/upload/{id}", upload_status)

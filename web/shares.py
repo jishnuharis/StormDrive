@@ -6,9 +6,11 @@ from aiohttp import web
 import asyncio
 import services
 import sharepass
+from config import ARCHIVE_CHAT_ID
 from dbthread import db as _db
 
 from web.common import (
+    log,
     LINK_HOURS,
     SHARE_HOURS,
     _bad,
@@ -27,6 +29,16 @@ def register(app: web.Application, ctx: Context) -> None:
         if rec is None or rec.get("deleted_at"):
             return _bad("That file no longer exists.", 404)
         token = await _db(store.get_or_create_share_token, mid, LINK_HOURS)
+        hashed, _opens = await _db(store.link_info, token)
+        current = await _db(store.get_file, mid)
+        if hashed or current.get("share_once"):
+            # Opening that link would ask for the password, or use it up. Send the file instead.
+            try:
+                await ctx.bot.copy_message(chat_id=ctx.owner_id, from_chat_id=ARCHIVE_CHAT_ID, message_id=mid)
+            except Exception:
+                log.warning("could not send %s to the owner", mid, exc_info=True)
+                return _bad("Could not send that file. Try again.", 502)
+            return web.json_response({"url": f"https://t.me/{username}"})
         return web.json_response({"url": f"https://t.me/{username}?start=f_{token}"})
 
     async def share(request):

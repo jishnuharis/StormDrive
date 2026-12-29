@@ -79,7 +79,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_text(
         "<b>StormDrive help</b>\n\n"
         "/start or /menu: main menu\n"
-        "/search: search file names\n"
+        "/search: search names, tags, notes and document text\n"
         "/recent: latest files\n"
         "/stats: folder statistics\n"
         "/trash: deleted files (kept for 30 days)\n"
@@ -89,6 +89,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/joinme: invite link for the archive group\n"
         "/backfill: fill in thumbnails, sizes and extensions for files stored by older versions\n"
         "/check: list files missing from the archive group\n"
+        "/save https://…: store a file from a web link (50 MB at most); add force to store a copy again\n"
+        "/rule *cn*.pdf College/CN: sort matching new files into a folder\n"
         "/cancel: cancel the current prompt\n\n"
         "Tags and notes are on each file. Pin and share folders from Folder options.\n"
         "Send a file with a caption like /College/CN #exam to file it and tag it.\n"

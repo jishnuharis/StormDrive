@@ -97,7 +97,7 @@ The database and its backups live in `/data`.
 | Command | What it does |
 |---|---|
 | `/start`, `/menu` | Open the main menu |
-| `/search` | Search file names |
+| `/search` | Search names, tags, notes and document text |
 | `/recent` | The 12 most recently stored files |
 | `/trash` | Deleted files that can still be restored |
 | `/stats` | Folder statistics |
@@ -106,6 +106,7 @@ The database and its backups live in `/data`.
 | `/restore` | Reply to a `.sqlite` or `.json` backup file with this command |
 | `/check` | List files missing from the archive group |
 | `/backfill` | Fill in thumbnails, durations, sizes and file extensions that are missing, including the length of music and voice notes. Run it once after upgrading. |
+| `/save <link> [force]` | Store a file from a public web link (50 MB at most). `force` stores a file that is already there again. Also in the Mini App: Files → ⋮ → Save from a link |
 | `/rule` | List, add or remove Inbox sorting rules |
 | `/joinme` | Single-use invite link to the archive group |
 | `/cancel` | Cancel the current prompt |
@@ -143,12 +144,16 @@ uv pip compile requirements-dev.txt --universal --python-version 3.12 -o require
 
 - Every command and button checks `OWNER_ID`. Anyone else gets "Unauthorized", plus a button to the About page. All `/api` routes refuse them.
 - Share links are the one exception. Anyone with a valid link can receive that file, or every file in the shared folder. Links expire, can be revoked, and use a 16-byte random token.
+- Offline copies in the Mini App are stored unencrypted on the device. Revoking links or cancelling downloads does not remove them; use Settings → Remove offline files.
 - The archive group guard removes anyone other than the owner who joins, and sends an alert to the owner's DM.
 
 ## Limitations
 
 - Thumbnails come from Telegram's own thumbnails, or are rendered from the file (a video frame, a song's cover art, a PDF's first page). The Bot API stops at 20 MB, so larger files get a rendered preview only when `API_ID` and `API_HASH` are set.
 - Mini App uploads are limited to 2000 MB per file when `API_ID` and `API_HASH` are set, and 50 MB otherwise. Large files need that much free disk space on the server while they upload, and the upload must finish within the one-hour sign-in.
+- Offline copies are removed when the file is unfavourited or moved to Trash (checked the next time the app is online).
+- Offline files: favourites only, up to 50 MB each and 200 MB per device. Opening the app with no connection depends on the Telegram client and browser.
+- Search inside documents covers PDF, DOCX and text files up to 20 MB (first 50 pages of a PDF). Scanned pages have no text to search.
 - The Mini App's Trash view lists the 500 most recently deleted files.
 - The Mini App signs you in for one hour. After that, reopen it from the bot.
 - Files without a thumbnail show a text placeholder card.

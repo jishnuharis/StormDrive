@@ -27,6 +27,7 @@ STATIC = {
     "/app.js": ("miniapp_js", "text/javascript; charset=utf-8"),
     "/app.css": ("miniapp_style.css", "text/css; charset=utf-8"),
     "/preview.png": ("preview.png", "image/png"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/fonts/code.woff2": ("fonts/code.woff2", "font/woff2"),
     "/pdf.min.mjs": ("pdf.min.mjs", "text/javascript; charset=utf-8"),
     "/pdf.worker.min.mjs": ("pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
@@ -92,7 +93,7 @@ TYPE_GROUPS = {
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
-        "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+        "img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",

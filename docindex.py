@@ -9,6 +9,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from media import download_name
+
 LIMIT = 20 * 1024 * 1024  # the Bot API download limit
 TEXT = {".txt", ".md", ".csv", ".json", ".log", ".py", ".js", ".html", ".css"}
 log = logging.getLogger(__name__)
@@ -39,13 +41,13 @@ async def index_batch(bot, store, batch: int = 5) -> None:
     pending = [r for r in store.all_files()
                if r["message_id"] not in done and not r.get("deleted_at") and r.get("send_file_id")
                and 0 < (r.get("file_size") or 0) <= LIMIT and _failures.get(r["message_id"], 0) < 3
-               and Path(r["filename"]).suffix.lower() in TEXT | {".pdf", ".docx"}]
+               and Path(download_name(r)).suffix.lower() in TEXT | {".pdf", ".docx"}]
     for rec in pending[:batch]:
         mid = rec["message_id"]
         try:
             tg_file = await bot.get_file(rec["send_file_id"])
             data = bytes(await tg_file.download_as_bytearray())
-            store.set_doc_text(mid, await asyncio.to_thread(extract, rec["filename"], data))
+            store.set_doc_text(mid, await asyncio.to_thread(extract, download_name(rec), data))
         except Exception:
             _failures[mid] = _failures.get(mid, 0) + 1
             log.warning("could not index %s", mid, exc_info=True)

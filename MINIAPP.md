@@ -28,5 +28,11 @@ Resumable upload (2 MB chunks): `POST upload/start`, `GET upload/{id}`, `POST up
 `/stream/{id}` needs a short-lived, HttpOnly cookie for that file. Only PDFs open inline.
 Size limits follow the Bot API, or MTProto when it is set up.
 
+## Offline files
+`GET api/offline/{id}` returns a favourite's bytes to the signed-in owner. The page keeps them in IndexedDB (`miniapp_js/8e-offline.js`), and `sw.js` keeps the app itself, network first.
+
+## Save from a link
+`POST api/save-link` with `{url, force}`: 200 with the saved file and folder, 409 for a duplicate, 400 for a link that cannot be saved, 502 when Telegram or the download fails. `/save` uses the same `fetchurl.save_link`.
+
 ## Not verified
 Real Telegram clients, real phones and Railway. Browser tests run in Chromium against a fake server.

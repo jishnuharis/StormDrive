@@ -35,6 +35,7 @@
           await postJson("/api/favourite", { id, on: !f.favourite });
           f.favourite = !f.favourite;
           paintFav(f.favourite);
+          if (!f.favourite && keepTile) { await offlineRemove(id); keepTile.refresh(); }
           reload();
         } catch (e) { showError(e); }
       });
@@ -57,17 +58,19 @@
         ["Added", String(f.stored_at || "").slice(0, 10)],
         ...(f.duration ? [["Length", fmtDuration(f.duration)]] : [])];
       const playable = ["video", "audio", "music", "voice"].includes(f.type);
+      const keepTile = offlineTile(f, () => paintFav(true));
       openSheet("File", [
         h("div", { className: "filehead" }, picture,
           h("div", {}, h("b", { text: f.name }), h("small", { text: `${ext} · ${fmtSize(f.size) || "size unknown"}` }),
             h("div", { className: "tag-row" }, ...f.tags.map((t) => h("span", { className: "tag", text: t })))) ),
-        h("div", { className: "tiles" },
+        h("div", { className: keepTile ? "tiles wrap" : "tiles" },  // five or six buttons need two lines
           f.type === "photo" || f.type === "image" ? tile("photo", "Preview", () => showPreview(id)) : null,
           playable ? tile("play", "Play", () => playVideo(id, f.type === "video" ? "video" : "audio")) : null,
           tile("share", "Share", () => openShareSheet({ id })),
           /\.pdf$/i.test(f.name) ? tile("document", "View", () => showPdf(id, f.name)) : null,
           tile("download", "Download", () => download(id)),
-          favBtn),
+          favBtn,
+          keepTile),
         h("div", { className: "menu" },
           row("Rename", "", h("div", { className: "field" }, nameInput, h("button", { text: "Save name", on: { click: saveName } }))),
           row("Tags", f.tags.join(", ") || "None", h("div", { className: "field" }, tagInput, h("button", { text: "Save tags", on: { click: saveTags } }))),

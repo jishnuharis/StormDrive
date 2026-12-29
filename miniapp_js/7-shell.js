@@ -150,15 +150,18 @@
   }
 
   // PDF.js is loaded only when a PDF is first opened.
-  async function showPdf(id, name) {
+  async function showPdf(id, name, kept = null) {  // kept: an offline copy, so nothing is fetched
     try {
       setStatus("Opening PDF...");
-      const { url } = await postJson("/api/stream-token", { id });
-      const res = await fetch(url);
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Could not open this PDF.");
+      let source = kept;
+      if (!source) {
+        const { url } = await postJson("/api/stream-token", { id });
+        source = await fetch(url);
+        if (!source.ok) throw new Error((await source.json().catch(() => ({}))).error || "Could not open this PDF.");
+      }
       const lib = await import("/pdf.min.mjs");
       lib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-      const doc = await lib.getDocument({ data: await res.arrayBuffer(), isEvalSupported: false }).promise;
+      const doc = await lib.getDocument({ data: await source.arrayBuffer(), isEvalSupported: false }).promise;
       const canvas = h("canvas", { className: "pdf-page" });
       const label = h("span", {});
       let page = Math.min(Number(pref(`pdf:${id}`)) || 1, doc.numPages), zoom = 1, task = null;
@@ -183,7 +186,7 @@
           button("−", "Zoom out", () => { zoom = Math.max(1, zoom - 0.5); }),
           button("Fit", "Fit width", () => { zoom = 1; }),
           button("+", "Zoom in", () => { zoom = Math.min(3, zoom + 0.5); })),
-        h("button", { text: "Download", on: { click: () => download(id) } })]);
+        ...(kept ? [] : [h("button", { text: "Download", on: { click: () => download(id) } })])]);
       setStatus("");
       await draw();
     } catch (e) { showError(e); }
@@ -255,6 +258,11 @@
   async function fetchPage(tab) {
     const get = async (url) => (await api(url)).json();
     const view = tab === "recent" ? recentView : "";
+    // The offline list lives on this device, so it needs no connection.
+    if (tab === "saved" && savedView === "offline") {
+      offlineSyncSoon();
+      return { data: {}, kept: (await offlineAll()).map(({ blob, ...entry }) => entry) };
+    }
     const data = await get("/api/" + tab + (tab === "recent" ? "?limit=" + recentLimit : ""));
     if (tab === "home") return { data, stats: await get("/api/storage") };
     if (view === "accessed") return { data, act: await get("/api/activity") };
@@ -262,7 +270,7 @@
     return { data };
   }
 
-  function paintPage(tab, { data: saved, stats, act, log }) {
+  function paintPage(tab, { data: saved, stats, act, log, kept }) {
     const view = $("view");
     const data = { ...saved, files: [...(saved.files || [])] };  // sorting must not change the saved copy
     // A background refresh keeps what was typed into this list's search.
@@ -292,10 +300,10 @@
       out.push(recentSwitch(), ...section("Uploads", rows, "upload-list"));
     } else if (tab === "saved") {
       const seg = h("div", { className: "segment wide", role: "tablist" },
-        ...[["favs", "Favourites"], ["pins", "Pinned"]].map(([v, text]) => h("button", {
+        ...[["favs", "Favourites"], ["pins", "Pinned"], ["offline", "Offline"]].map(([v, text]) => h("button", {
           text, className: savedView === v ? "on" : "", "aria-pressed": String(savedView === v),
           on: { click: () => { savedView = v; showTab("saved"); } } })));
-      out.push(seg, ...(savedView === "pins"
+      out.push(seg, ...(kept ? offlineRows(kept) : savedView === "pins"
         ? section("Pinned folders", folderButtons(data.pins), "folders")
         : section("Favourites", cards(data.files), "grid")));
     } else if (listSort !== "newest" && listSort !== "oldest") {
@@ -318,7 +326,8 @@
       if (data.has_more && recentLimit < 600) out.push(button("Load more", () => { recentLimit += 60; showTab("recent"); }));
     }
     view.replaceChildren(...out);
-    if (tab !== "home") {
+    if (kept) view.prepend(pageTitle());  // no list search or sort: these are not file cards
+    else if (tab !== "home") {
       const tools = listTools(view);
       view.prepend(pageTitle(), tools);
       if (typed.length && (typed[0] || typed[1] !== "all")) {
@@ -389,6 +398,7 @@
       view.replaceChildren(offline
         ? emptyState("No internet connection", "Check your connection and try again.", button("Retry", () => showTab(tab)), true)
         : emptyState("Could not load this", e.message || "Something went wrong.", button("Try again", () => showTab(tab)), true));
+      if (offline) view.append(h("div", { className: "actions" }, button("Open offline files", () => { savedView = "offline"; showTab("saved"); })));
     }
   }
 

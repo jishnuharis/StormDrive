@@ -153,6 +153,7 @@
       item("folder", "New folder", newFolder),
       item("download", "Download folder as ZIP", () => downloadZip({ folder: state.path })),
       item("upload", "Upload file", () => $("upload-input").click()),
+      item("link", "Save from a link", openSaveLink),
       clip && item("paste", "Paste", () => paste()),
       item("sliders", "Sort by", sortMenu),
       item("files", grid ? "List view" : "Grid view", () => { pref("view", grid ? "list" : "grid"); applyPrefs(); }),

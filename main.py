@@ -111,6 +111,8 @@ async def post_init(app: Application) -> None:
         BotCommand("joinme", "Invite link for the archive group"),
         BotCommand("backfill", "Fill in details for older files"),
         BotCommand("check", "Find files missing from the archive"),
+        BotCommand("save", "Save a file from a web link"),
+        BotCommand("rule", "Auto-sort rules for new files"),
         BotCommand("cancel", "Cancel the current prompt"),
         BotCommand("help", "Help"),
     ])

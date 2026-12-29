@@ -543,3 +543,6 @@ body.guest .desk-side{display:none!important}
 :root[data-desktop] #tabs{height:calc(14.5rem + var(--tg-top))}
 :root[data-desktop] .desk-side{top:calc(14.5rem + var(--tg-top))}
 :root[data-desktop] :is(header,#view){padding-top:calc(.5rem + var(--tg-top))}
+
+.offline-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:.875rem}
+.tiles.wrap{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}

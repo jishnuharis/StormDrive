@@ -11,7 +11,7 @@
       ["Why am I asked to reopen it?", "Sign-in lasts one hour. Open the drive from the bot again."],
       ["Can I run my own?", "Yes. StormDrive is open source under the MIT license."],
     ],
-    news: ["Clean thumbnails with a duration badge on videos, music and voice notes", "Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
+    news: ["Save a file from a web link, from the Files menu or with /save in the chat", "Keep favourites on this device to open them with no connection", "Share links can have a password, and show how often each was opened", "Download selected files or a folder as one ZIP", "Clean thumbnails with a duration badge on videos, music and voice notes", "Profile card with your Telegram photo, and this About page", "Text size now scales icons and spacing",
       "Storage analytics and Timeline open in their own screens", "Smaller header and tab bar, and a new Settings tab"],
     coming: ["Downloads that work reliably outside Telegram", "Bulk selection inside Timeline", "Viewing Trash beyond 500 files"],
   };
@@ -164,7 +164,8 @@
         })], "menu"),
       ...extraSettings(),
       ...section("Privacy", [clearStored("Clear recent searches", "searches", "Recent searches cleared."),
-        clearStored("Clear download history", "downloads", "Download history cleared."), clearPositions], "menu"),
+        clearStored("Clear download history", "downloads", "Download history cleared."), clearPositions,
+        menuRow("trash", "Remove offline files", offlineClear)], "menu"),
       h("div", { className: "menu" }, menuRow("info", "About StormDrive", openAbout)),
       h("div", { className: "info", text: "Back up and restore in the bot chat." }),
     ];

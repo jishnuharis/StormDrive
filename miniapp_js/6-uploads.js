@@ -257,3 +257,43 @@
     ]);
   }
 
+  // ---- save from a link ----
+  function openSaveLink() {
+    const input = h("input", { type: "url", inputmode: "url", autocomplete: "off", maxlength: "2000",
+      placeholder: "https://example.com/file.pdf", "aria-label": "Link to save" });
+    const out = h("div", { className: "info", role: "status" });
+    const save = h("button", { className: "primary", text: "Save link", on: { click: () => run(false) } });
+    const again = h("button", { text: "Save anyway", on: { click: () => run(true) } });
+    again.hidden = true;
+    let busy = false;
+    async function run(force) {
+      if (busy) return;
+      const url = input.value.trim();
+      again.hidden = true;
+      if (!/^https?:\/\/\S+$/i.test(url)) { out.textContent = "Send a plain http or https link."; return; }
+      busy = save.disabled = true;
+      out.textContent = "Downloading. A large file can take a minute.";
+      try {
+        const data = await postJson("/api/save-link", { url, force });
+        if (input.isConnected && !$("sheet").hidden) closeSheet();  // not some other sheet opened meanwhile
+        toast(data.message, "Open folder", () => openFolder(data.folder));
+        if (state.tab === "files") reload();
+      } catch (e) {
+        out.textContent = e.status === 409 ? `${e.message} Save it again anyway?` : e.message;
+        again.hidden = e.status !== 409;
+        if (!input.isConnected || $("sheet").hidden) showError(e);
+      }
+      busy = save.disabled = false;
+    }
+    input.addEventListener("input", () => { again.hidden = true; });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(false); });
+    openSheet("Save from a link", [
+      h("div", { className: "sheet-head" }, icon("link", 26), h("b", { text: "Paste a link to a file" }),
+        h("small", { text: "Up to 50 MB. It goes to the Inbox, or to the folder your sort rules pick." })),
+      h("div", { className: "field" }, input),
+      h("div", { className: "actions" }, save, again),
+      out,
+    ]);
+    input.focus({ preventScroll: true });
+  }
+
